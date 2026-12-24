@@ -21,7 +21,6 @@ import {
 } from "./tls.ts";
 
 const APP_PORT = 3000;
-const APP_UID = 1000;
 const RENEWAL_CHECK_MS = 12 * 60 * 60_000;
 const CERTIFICATE_RETRY_MS = 10 * 60_000;
 
@@ -29,16 +28,13 @@ interface Trust {
   secret: Buffer;
   attest: (nonce: string, tls: TlsIdentity) => Promise<AttestationResponse>;
   certify: ((gateway: Gateway, tls: TlsIdentity) => Promise<string>) | null;
-  stop: () => void;
 }
 
 let app: ChildProcess | null = null;
-let stopTrust: () => void = () => undefined;
 
 const environment = readEnvironment(process.env);
 const trust =
   environment.mode === "tee" ? await establishTrust(environment) : await localTrust(environment);
-stopTrust = trust.stop;
 const tls = deriveTlsIdentity(trust.secret, "tls/v1");
 
 const idle = new IdleTimer(environment.idleMinutes, () => shutDown("idle", 0));
@@ -56,7 +52,7 @@ app = await startApp({
   script: path.join(import.meta.dirname, "app", "server.js"),
   port: APP_PORT,
   masterSecret: trust.secret,
-  uid: process.getuid?.() === 0 ? APP_UID : undefined,
+  separateUsers: process.getuid?.() === 0,
   onExit: (code) => shutDown(`app exited with ${code}`, 1),
 });
 await gateway.listen(443, 80);
@@ -67,7 +63,7 @@ process.on("SIGTERM", () => shutDown("SIGTERM", 0));
 process.on("SIGINT", () => shutDown("SIGINT", 0));
 
 async function establishTrust(env: TeeEnvironment): Promise<Trust> {
-  const tee = await Tee.start((code) => shutDown(`skr exited with ${code}`, 1));
+  const tee = await Tee.start();
   const identity = new ManagedIdentity(env.identityClientId);
   const storage = new AzureStorage(env.storageAccount, identity);
   const vault = new KeyVault(env.vaultName, identity);
@@ -92,7 +88,6 @@ async function establishTrust(env: TeeEnvironment): Promise<Trust> {
         storage,
         responder,
       ),
-    stop: () => tee.stop(),
   };
 }
 
@@ -110,7 +105,6 @@ async function localTrust(env: LocalEnvironment): Promise<Trust> {
     secret,
     attest: async () => ({ mode: "local", channel: null, genesis: null }),
     certify: null,
-    stop: () => undefined,
   };
 }
 
@@ -131,6 +125,5 @@ function shutDown(reason: string, code: number): never {
   console.log(`Stopping: ${reason}`);
   app?.removeAllListeners("exit");
   app?.kill("SIGTERM");
-  stopTrust();
   process.exit(code);
 }

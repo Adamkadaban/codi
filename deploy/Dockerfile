@@ -32,11 +32,23 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
       ca-certificates chromium-headless-shell fonts-liberation; \
     rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /etc/machine-id /var/lib/dbus/machine-id; \
-    useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin app; \
+    for user in app:1000 worker:1001 browser:1002; do \
+      useradd --uid "${user#*:}" --no-create-home --shell /usr/sbin/nologin "${user%:*}"; \
+    done; \
     rm -f /etc/passwd- /etc/shadow- /etc/group- /etc/gshadow- /etc/subuid- /etc/subgid-; \
-    sed -i 's/^app:!:[0-9]*:/app:!:0:/' /etc/shadow
+    sed -Ei 's/^(app|worker|browser):!:[0-9]*:/\1:!:0:/' /etc/shadow
+
+FROM runtime AS report
+RUN apt-get update -o Acquire::Retries=5 \
+  && apt-get install -y --no-install-recommends -o Acquire::Retries=5 gcc libc6-dev
+COPY server/snp-report.c ./
+RUN gcc -Wall -Wextra -Werror -O2 -static -s -Wl,--build-id=none -o /snp-report snp-report.c
+
+FROM runtime
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=skr /bin/skr /usr/local/bin/skr
+COPY --from=report /snp-report /usr/local/bin/snp-report
+COPY --chmod=755 server/portal-browser.sh /usr/local/bin/portal-browser
 
 ENV NODE_ENV=production CHROMIUM_PATH=/usr/bin/chromium-headless-shell
 WORKDIR /srv

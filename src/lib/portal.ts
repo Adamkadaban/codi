@@ -25,6 +25,7 @@ export async function fetchPortal(
 ): Promise<PortalResult> {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
+    env: { PATH: process.env.PATH ?? "" }, // not ours, which holds the credentials for the storage
     timeout: TIMEOUT_MS,
   });
   try {

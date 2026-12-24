@@ -4,7 +4,7 @@ import { verifyEvidence, type Evidence } from "../src/lib/attestation/evidence.t
 import { deriveKey } from "../src/lib/seal.ts";
 import type { StorageBackend } from "../src/lib/storage/backend.ts";
 import type { KeyVault } from "./key-vault.ts";
-import type { Tee } from "./tee.ts";
+import type { PrivateRsaJwk, Tee } from "./tee.ts";
 
 const KEY_NAME = "season-key";
 const GENESIS_PATH = "genesis.json";
@@ -48,6 +48,7 @@ export async function obtainMasterKey(
   if (claims.keySpkiSha256 !== spkiSha256(publicKey)) {
     throw new Error("The released key is not the one generated at genesis; refusing to use it");
   }
+  if (!isPair(released)) throw new Error("The released key is broken; refusing to use it");
   return { secret: deriveKey(Buffer.from(released.d, "base64url"), "master/v1"), genesis };
 }
 
@@ -64,6 +65,24 @@ async function createKey(
   });
   await storage.write(GENESIS_PATH, Buffer.from(JSON.stringify(genesis)));
   await vault.importReleasableKey(KEY_NAME, privateKey, maaHost, tee.policySha256);
+}
+
+/** The genesis record only covers the public half, so the private one has to fit. */
+function isPair({ n, e, d }: PrivateRsaJwk): boolean {
+  const [modulus, exponent, secret] = [n, e, d].map((value) =>
+    BigInt(`0x${Buffer.from(value, "base64url").toString("hex")}`),
+  );
+  const sample = 0x636f6469n;
+  return power(power(sample, exponent, modulus), secret, modulus) === sample;
+}
+
+function power(base: bigint, exponent: bigint, modulus: bigint): bigint {
+  let result = 1n;
+  for (let square = base % modulus, rest = exponent; rest > 0n; rest >>= 1n) {
+    if (rest & 1n) result = (result * square) % modulus;
+    square = (square * square) % modulus;
+  }
+  return result;
 }
 
 function spkiSha256(key: KeyObject): string {

@@ -6,12 +6,25 @@ import type { Writable } from "node:stream";
 const SECRET_FD = 3;
 const STARTUP_TIMEOUT_MS = 90_000;
 
+const APP_UID = 1000;
+const WORKER_UID = 1001;
+/** What the app needs to start and stop processes of the other users. They lose it before they run anything. */
+const CAPABILITIES = "+setuid,+setgid,+kill";
+const AS_APP = [
+  "/usr/bin/setpriv",
+  `--reuid=${APP_UID}`,
+  `--regid=${APP_UID}`,
+  "--clear-groups",
+  `--inh-caps=-all,${CAPABILITIES}`,
+  `--ambient-caps=-all,${CAPABILITIES}`,
+];
+
 export interface AppOptions {
   script: string;
   port: number;
   masterSecret: Buffer;
-  /** Unprivileged account for the process that parses untrusted documents. */
-  uid: number | undefined;
+  /** Runs the app, its workers and its browser as three unprivileged users. Needs root. */
+  separateUsers: boolean;
   onExit: (code: number | null) => void;
 }
 
@@ -20,7 +33,10 @@ export async function startApp(options: AppOptions): Promise<ChildProcess> {
   const inherited = Object.entries(process.env).filter(([name]) =>
     /^(PATH|HOME|LANG|CHROMIUM_PATH|CD_.*|IDENTITY_.*)$/.test(name),
   );
-  const child = spawn(process.execPath, [options.script], {
+  const [command, ...args] = options.separateUsers
+    ? [...AS_APP, process.execPath, options.script]
+    : [process.execPath, options.script];
+  const child = spawn(command, args, {
     env: {
       ...Object.fromEntries(inherited),
       HOME: "/tmp",
@@ -32,9 +48,11 @@ export async function startApp(options: AppOptions): Promise<ChildProcess> {
       OCR_MODELS: path.join(path.dirname(options.script), "ocr-models"),
       CHECK_WORKER: path.join(path.dirname(options.script), "check-worker.js"),
       CD_SECRET_FD: String(SECRET_FD),
+      ...(options.separateUsers && {
+        WORKER_UID: String(WORKER_UID),
+        CHROMIUM_PATH: "/usr/local/bin/portal-browser",
+      }),
     },
-    uid: options.uid,
-    gid: options.uid,
     stdio: ["ignore", "inherit", "inherit", "pipe"],
   });
   (child.stdio[SECRET_FD] as Writable).end(options.masterSecret);

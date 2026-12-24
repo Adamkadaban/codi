@@ -1,6 +1,10 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { chmod, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import {
   encodeClaims,
@@ -9,6 +13,10 @@ import {
   type Evidence,
 } from "../src/lib/attestation/evidence.ts";
 
+const run = promisify(execFile);
+
+const REPORT_BINARY = "/usr/local/bin/snp-report";
+const REPORT_TIMEOUT_MS = 30_000;
 const SKR_BINARY = "/usr/local/bin/skr";
 const SKR_PORT = 8080;
 const SKR_URL = `http://localhost:${SKR_PORT}`;
@@ -22,62 +30,71 @@ export interface PrivateRsaJwk {
   d: string;
 }
 
-/** Talks to the SEV-SNP hardware through Microsoft's `skr` tool, run as a child process on loopback. */
+/** Talks to the SEV-SNP hardware, which only root can do. Everything that handles uploads runs as other users. */
 export class Tee {
   readonly policySha256: string;
-  private readonly child: ChildProcess;
   private readonly collateral: Collateral;
 
-  private constructor(child: ChildProcess, collateral: Collateral, policySha256: string) {
-    this.child = child;
+  private constructor(collateral: Collateral, policySha256: string) {
     this.collateral = collateral;
     this.policySha256 = policySha256;
   }
 
-  /** Starts `skr` and proves to ourselves that we are attestable before touching any secret. */
-  static async start(onUnexpectedExit: (code: number | null) => void): Promise<Tee> {
+  /** Proves to ourselves that we are attestable before touching any secret. */
+  static async start(): Promise<Tee> {
+    await reserveDevices();
     const collateral = await readCollateral();
-    const child = spawn(SKR_BINARY, ["-port", String(SKR_PORT), "-loglevel", "warning"], {
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    child.once("exit", onUnexpectedExit);
-    await waitUntilReady();
-
     const purpose = "coordinated-disclosure/channel/v1";
     const evidence = await requestEvidence(collateral, {
       purpose,
       nonce: "boot-self-check",
       tlsSpkiSha256: "",
     });
-    return new Tee(child, collateral, verifyEvidence(evidence, purpose).policySha256);
-  }
-
-  stop(): void {
-    this.child.removeAllListeners("exit");
-    this.child.kill("SIGTERM");
+    return new Tee(collateral, verifyEvidence(evidence, purpose).policySha256);
   }
 
   attest(claims: Claims): Promise<Evidence> {
     return requestEvidence(this.collateral, claims);
   }
 
-  /** Asks Key Vault to release a key to this TEE; Key Vault enforces the key's release policy. */
+  /**
+   * Asks Key Vault to release a key to this TEE; Key Vault enforces the key's release policy. Microsoft's `skr` does
+   * that, but it answers anyone in the container, so it only runs for this one request, before the app starts.
+   */
   async releaseKey(vaultHost: string, maaHost: string, name: string): Promise<PrivateRsaJwk> {
-    const { key } = await post<{ key: string }>("/key/release", {
-      maa_endpoint: maaHost,
-      akv_endpoint: vaultHost,
-      kid: name,
+    const skr = spawn(SKR_BINARY, ["-port", String(SKR_PORT), "-loglevel", "warning"], {
+      stdio: ["ignore", "ignore", "inherit"],
     });
-    return JSON.parse(key) as PrivateRsaJwk;
+    const exit = once(skr, "exit");
+    try {
+      await waitUntilReady();
+      const { key } = await post<{ key: string }>("/key/release", {
+        maa_endpoint: maaHost,
+        akv_endpoint: vaultHost,
+        kid: name,
+      });
+      return JSON.parse(key) as PrivateRsaJwk;
+    } finally {
+      skr.kill("SIGKILL");
+      await exit;
+    }
+  }
+}
+
+async function reserveDevices(): Promise<void> {
+  for (const device of ["/dev/sev-guest", "/dev/sev"]) {
+    if (existsSync(device)) await chmod(device, 0o600);
   }
 }
 
 async function requestEvidence(collateral: Collateral, claims: Claims): Promise<Evidence> {
-  const runtimeData = encodeClaims(claims).toString("base64");
-  const { report } = await post<{ report: string }>("/attest/raw", { runtime_data: runtimeData });
+  const runtimeData = encodeClaims(claims);
+  const digest = createHash("sha256").update(runtimeData).digest();
+  const reportData = Buffer.concat([digest, Buffer.alloc(32)]).toString("hex");
+  const { stdout } = await run(REPORT_BINARY, [reportData], { timeout: REPORT_TIMEOUT_MS });
   return {
-    report: Buffer.from(report, "hex").toString("base64"),
-    runtimeData,
+    report: Buffer.from(stdout, "hex").toString("base64"),
+    runtimeData: runtimeData.toString("base64"),
     ...collateral,
   };
 }

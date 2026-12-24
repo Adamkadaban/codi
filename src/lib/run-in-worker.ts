@@ -2,7 +2,18 @@ import { fork } from "node:child_process";
 import path from "node:path";
 
 /** Set from outside, because on Linux a process can only lower the priority of threads it already has. */
-const LOW_PRIORITY = { execPath: "/usr/bin/nice", execArgv: ["-n", "19", process.execPath] };
+const LOW_PRIORITY = ["/usr/bin/nice", "-n", "19"];
+
+/**
+ * Makes a worker another user than the app, which is only possible in the container. Whoever takes over a worker with
+ * a hostile file still can't read the app's memory or environment, and so not the storage key.
+ */
+function asWorkerUser(): string[] {
+  const uid = process.env.WORKER_UID;
+  if (!uid) return [];
+  const drop = ["--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs"];
+  return ["/usr/bin/setpriv", `--reuid=${uid}`, `--regid=${uid}`, ...drop];
+}
 
 export interface WorkerScript {
   /** Set in the production image, where each worker is one bundled file. */
@@ -35,10 +46,16 @@ export async function runInWorker<Request extends object, Response>(
   const file =
     process.env[script.environmentVariable] ??
     path.join(/* turbopackIgnore: true */ process.cwd(), script.developmentPath);
+  const [execPath, ...execArgv] = [
+    ...asWorkerUser(),
+    ...(script.lowPriority ? LOW_PRIORITY : []),
+    process.execPath,
+  ];
   const worker = fork(/* turbopackIgnore: true */ file, {
     serialization: "advanced",
     env: { ...environment, NODE_ENV: process.env.NODE_ENV },
-    ...(script.lowPriority ? LOW_PRIORITY : { execArgv: [] }),
+    execPath,
+    execArgv,
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   let timer: NodeJS.Timeout | undefined;
