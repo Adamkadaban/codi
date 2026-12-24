@@ -1,0 +1,16 @@
+{
+  "commit": "74428b689c5389a9592f7144a1f3a0bd803084d4",
+  "settings": {
+    "CD_ACME_DIRECTORY": "https://acme-v02.api.letsencrypt.org/directory",
+    "CD_DEPLOYMENT": "demo2",
+    "CD_IDENTITY_CLIENT_ID": "6f5227b4-4351-44bd-b127-60e31cc135f4",
+    "CD_IDLE_MINUTES": "60",
+    "CD_MAA_HOST": "sharedeus.eus.attest.azure.net",
+    "CD_MODE": "tee",
+    "CD_PORTAL_URL": "http://cd-portal-38869a1b47.eastus.azurecontainer.io",
+    "CD_PROFILE": "demo",
+    "CD_PUBLIC_HOST": "cd-demo2.augtbydzdjbbabbr.eastus.azurecontainer.io",
+    "CD_STORAGE_ACCOUNT": "cd38869a1b47",
+    "CD_VAULT_NAME": "cd-38869a1b47"
+  }
+}
