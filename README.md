@@ -30,13 +30,14 @@ Emails, phone numbers, SSNs, and any names you list are redacted automatically, 
 
 ## Verify a server
 
-From a clone of this repo, with Node.js 24:
+With Node.js 24:
 
 ```sh
-node tools/verify.ts https://<host> --policy deployments/<name>.policy
+git clone https://github.com/Adamkadaban/codi && cd codi
+node tools/verify.ts https://<host>
 ```
 
-If it prints `VERIFIED`, sign in through the `localhost` URL it gives you.
+If it prints `VERIFIED`, sign in through the `localhost` URL it gives you. The script also shows the commit that the server was built from. [GitHub Actions](https://github.com/Adamkadaban/codi/actions/workflows/rebuild.yml) rebuilds that commit and checks that the result is the same.
 
 ## Run locally
 

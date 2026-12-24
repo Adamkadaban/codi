@@ -150,9 +150,16 @@ up() {
   say "Generating the security policy"
   local acme="acme-v02"
   [[ "${ACME_STAGING:-0}" == 1 ]] && acme="acme-staging-v02"
+  local commit
+  commit="$(git rev-parse HEAD)"
+  if [[ -n "$(git status --porcelain -- . ':!deployments')" ]]; then
+    [[ "$PROFILE" == demo ]] || die "commit your changes first, so that teams can check what they get"
+    echo "There are uncommitted changes, so nobody can rebuild this deployment from a commit."
+    commit=""
+  fi
   python3 - "$DEPLOYMENT" <<PY
 import json, sys
-json.dump({"settings": {
+json.dump({"commit": "$commit" or None, "settings": {
     "CD_ACME_DIRECTORY": "https://$acme.api.letsencrypt.org/directory",
     "CD_DEPLOYMENT": "$NAME",
     "CD_IDENTITY_CLIENT_ID": "$(output identityClientId <<<"$infra")",
@@ -211,6 +218,7 @@ print(page.replace("__HOST__", os.environ["HOST"]).replace("__WAKE_URL__", os.en
   say "Verifying it the way a team would"
   node tools/verify.ts "https://$host" --policy "$POLICY" --check-only
 
+  printf '\nCommit deployments/%s.* and push them, so that teams and GitHub Actions can check this server.\n' "$NAME"
   printf '\nShare this link:  https://cd%s.blob.core.windows.net/site/index.html\n' "$SUFFIX"
   printf 'Site:             https://%s\n' "$host"
   printf 'Policy SHA-256:   %s\n' "$hash"

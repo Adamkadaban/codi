@@ -2,7 +2,28 @@
 
 Remote attestation verifies that a server is running under a specific security policy hash. This guide shows how to verify that the published policy hash builds reproducibly from the source repository, using only the two files in `deployments/` and no Azure account.
 
-## Rebuild and compare
+## What GitHub Actions checks
+
+The [`rebuild` workflow](https://github.com/Adamkadaban/codi/actions/workflows/rebuild.yml) runs when a file in `deployments/` changes, and once a week. For each deployment it:
+
+1. checks out the commit named in `deployments/<name>.json`, which must be on `main`
+2. builds the image and generates the policy
+3. fails if that isn't the published policy
+4. signs a statement with the commit and the policy hash, which goes into a public log
+5. runs `tools/verify.ts` against the server, if it is awake
+
+`tools/verify.ts` looks up that statement and shows the commit. To check its signature as well, with a recent GitHub CLI:
+
+```sh
+base64 -d < deployments/<name>.policy > policy.rego
+gh attestation verify policy.rego --repo Adamkadaban/codi \
+  --signer-workflow Adamkadaban/codi/.github/workflows/rebuild.yml --source-ref refs/heads/main \
+  --predicate-type https://github.com/Adamkadaban/codi/rebuild/v1
+```
+
+This relies on GitHub. The rest of this page is for checking without it.
+
+## Rebuild it yourself
 
 You need Docker with buildx, Python 3, and the Azure CLI with the pinned policy tool:
 
@@ -10,12 +31,12 @@ You need Docker with buildx, Python 3, and the Azure CLI with the pinned policy 
 az extension add --name confcom --version 2.0.1
 ```
 
-Check out the release the season runs, and take the deployment files from `main`, where they are committed after the release:
+Check out the commit named in `deployments/<name>.json`, and take the deployment files from `main`, where they are committed afterwards:
 
 ```sh
 git clone https://github.com/Adamkadaban/codi
 cd codi
-git checkout v<version>
+git checkout <commit>
 git checkout origin/main -- deployments
 ```
 

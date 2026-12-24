@@ -35,7 +35,7 @@ This builds the image, creates a resource group called `cd-demo`, starts a mock 
 
 The demo has three teams. Sign in as `team-alpha` / `alpha123`, `team-beta` / `beta123` and `team-gamma` / `gamma123`. The site warns visitors not to enter real credentials or documents.
 
-Anyone who wants to verify your demo needs the `deployments/demo.policy` that `up` just wrote. It is not committed, so send them the file.
+Anyone who wants to verify your demo needs the `deployments/demo.policy` that `up` just wrote. Git ignores it, so send them the file and have them pass it with `--policy`.
 
 Run `deploy/codi.sh down demo` when you finish. The mock portal does not stop when idle, and the registry is billed until it is deleted.
 
@@ -89,7 +89,7 @@ All settings are in one file, `config/cptc.json`. It becomes part of the image, 
    git push origin main
    ```
 
-   The Verify page tells teams to use the policy file from a fresh clone. Both files are public and contain no secrets.
+   The verifier finds the policy there by the address of the site. Pushing them also starts the `rebuild` workflow, which checks on GitHub's machines that the tag really builds what you deployed. Wait for it to pass. Both files are public and contain no secrets.
 
 7. **Share the wake-up link** that `up` printed, and ask teams to run the command on the Verify page before they sign in. See [security.md](./security.md#what-a-verifier-checks).
 
@@ -150,7 +150,7 @@ Storage and the Logic App are billed by use and are not in these figures.
 
 - `deploy/codi.sh status <name>` prints the container state. `Succeeded` means it exited cleanly after idle timeout.
 - `deploy/codi.sh logs <name>` prints container logs (no documents or credentials are logged).
-- `node tools/verify.ts https://<host> --policy deployments/<name>.policy --check-only` verifies attestation and exits. Omitting `--check-only` keeps the local key-pinned proxy running for browser access.
+- `node tools/verify.ts https://<host> --check-only` verifies attestation and exits. Omitting `--check-only` keeps the local key-pinned proxy running for browser access.
 - The TLS certificate renews while the container runs, once it has less than 30 days left.
 - A team that lost its key can issue a replacement under Sign in using a portal login, revoking the previous key.
 - Drafts survive container restarts; teams can close the browser mid-review and resume later, including from another machine using their team key.

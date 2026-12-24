@@ -33,7 +33,7 @@ After release, copies go to a public storage container with a `manifest.json` of
 ```sh
 git clone https://github.com/Adamkadaban/codi
 cd codi
-node tools/verify.ts https://<host> --policy deployments/<name>.policy
+node tools/verify.ts https://<host>
 ```
 
 Requires Node.js 24 with no external dependencies. It verifies cryptographic signatures before reading claims from the evidence and strips terminal control characters from output. Specifically, it verifies that:
@@ -43,15 +43,15 @@ Requires Node.js 24 with no external dependencies. It verifies cryptographic sig
 3. The report includes the random nonce just sent by the verifier, preventing replay.
 4. The report binds the TLS public key of the active connection, preventing MITM interception.
 5. The storage key was generated inside the TEE under the same security policy.
-6. The running security policy hash matches the policy file you supplied.
+6. The running security policy hash matches the policy published for that address in `deployments/`, or the one you pass with `--policy`.
 
 It prints `VERIFIED` only when all checks pass, along with the active config and CPTC portal URL (confirm that the portal URL is legitimate).
 
 Unless `--check-only` is passed, the script stays running as a local HTTP proxy at `http://localhost:...`. **Access the site only through that localhost URL.** The proxy pins the attested TLS public key on every upstream connection regardless of DNS or CA certificates; if the upstream server's key changes, the proxy returns `Blocked` without forwarding request data. Keep the process running while using the site (Ctrl+C to exit).
 
-With `--check-only`, the script exits with code 0 immediately after verification. Exit code 1 indicates a failed check; exit code 3 indicates no `--policy` or `--policy-sha256` was provided, in which case the local proxy is not started.
+With `--check-only`, the script exits with code 0 immediately after verification. Exit code 1 indicates a failed check; exit code 3 indicates that no policy is published for that address and none was passed, in which case the local proxy is not started.
 
-A matching policy proves the server is running the container image and settings described by that policy file. To verify that the policy file matches the source repository, [reproduce the build](./reproducible-builds.md).
+A matching policy proves the server is running the container image and settings described by that policy file. To tie it to the source, the `rebuild` workflow builds each published deployment again from its commit on GitHub's machines, and signs a statement if it gets the same policy. The script shows that commit, but takes GitHub's word for it. If you don't want to rely on GitHub, [rebuild it yourself](./reproducible-builds.md).
 
 The web app's `/verify` page only displays CLI instructions rather than checking attestation in the browser, because an untrusted server controls the web UI it serves.
 

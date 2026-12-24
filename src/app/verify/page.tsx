@@ -12,7 +12,6 @@ export default async function VerifyPage() {
     requestHeaders.get("x-forwarded-host") ??
     requestHeaders.get("host") ??
     "this-server";
-  const deployment = process.env.CD_DEPLOYMENT ?? "demo";
 
   return (
     <div className="split">
@@ -27,7 +26,7 @@ export default async function VerifyPage() {
         <pre tabIndex={0}>
           <code>{`git clone ${REPOSITORY}
 cd ${REPOSITORY.split("/").at(-1)}
-node tools/verify.ts https://${host} --policy deployments/${deployment}.policy`}</code>
+node tools/verify.ts https://${host}`}</code>
         </pre>
         <p>
           Requires Node.js 24 or newer with no external packages. When verification succeeds, the
@@ -35,6 +34,13 @@ node tools/verify.ts https://${host} --policy deployments/${deployment}.policy`}
           attested TLS public key. Access the site exclusively through that{" "}
           <code>http://localhost:...</code> URL so the upstream server cannot be substituted after
           verification. If verification fails, do not enter credentials.
+        </p>
+
+        <p>
+          The policy it compares with is the one published in the repository.{" "}
+          <a href={`${REPOSITORY}/actions/workflows/rebuild.yml`}>GitHub Actions</a> rebuilds every
+          published deployment from its source commit and signs the result if the policy is the
+          same. The script shows that commit.
         </p>
 
         <section className="section">

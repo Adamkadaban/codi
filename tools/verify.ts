@@ -1,19 +1,25 @@
 import { X509Certificate, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import https from "node:https";
+import path from "node:path";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 
 import { verifyEvidence, type AttestationResponse } from "../src/lib/attestation/evidence.ts";
 import { AttestationError, spkiSha256 } from "../src/lib/attestation/snp.ts";
+import { REPOSITORY } from "../src/lib/site.ts";
 import { startPinnedProxy } from "./pinned-proxy.ts";
+import { findPolicyFile, findRebuiltCommit } from "./published.ts";
 
-const USAGE = `Usage: node tools/verify.ts <https-url> (--policy <file> | --policy-sha256 <hex>) [--check-only] [--print-policy]
+/** Where deployments publish their policy, in this clone. */
+const DEPLOYMENTS = path.join(import.meta.dirname, "../deployments");
+
+const USAGE = `Usage: node tools/verify.ts <https-url> [options]
 
 Verifies that a server runs on genuine AMD SEV-SNP hardware under the expected security policy, and
 that TLS terminates inside the attested container. Requires Node.js 24+ (zero external dependencies).
 
-  --policy <file>         Published security policy, e.g. deployments/<name>.policy
+  --policy <file>         Security policy to expect. By default, the one in deployments/ for this address
   --policy-sha256 <hex>   Or its expected SHA-256 digest
   --check-only            Exit after verification instead of starting the local key-pinned proxy
   --print-policy          Print the decoded security policy reported by the server`;
@@ -50,16 +56,34 @@ function fetchAttestation(origin: URL, nonce: string): Promise<Fetched> {
   });
 }
 
-function expectedPolicyHash(options: { policy?: string; "policy-sha256"?: string }): string | null {
+function expectedPolicyHash(
+  options: { policy?: string; "policy-sha256"?: string },
+  hostname: string,
+): string | null {
   if (options["policy-sha256"]) return options["policy-sha256"].toLowerCase();
-  if (!options.policy) return null;
-  const policy = Buffer.from(readFileSync(options.policy, "utf8").trim(), "base64");
+  const file = options.policy ?? findPolicyFile(hostname, DEPLOYMENTS);
+  if (!file) return null;
+  const policy = Buffer.from(readFileSync(file, "utf8").trim(), "base64");
   return createHash("sha256").update(policy).digest("hex");
 }
 
 /** Removes control characters, so a hostile server cannot forge results with terminal escapes. */
 function print(text: string): void {
   console.log(text.replace(/[^\x20-\x7e\n]/g, "?"));
+}
+
+/** Says which source the policy comes from. That relies on GitHub, so it is not one of the checks. */
+async function printSource(policySha256: string): Promise<void> {
+  try {
+    const commit = await findRebuiltCommit(policySha256);
+    print(
+      commit
+        ? `  info  GitHub Actions rebuilt this policy from ${REPOSITORY}/tree/${commit}`
+        : "  note  GitHub Actions has not rebuilt this policy from the source. See docs/reproducible-builds.md.",
+    );
+  } catch (error) {
+    print(`  note  Could not ask GitHub about the source: ${String(error)}`);
+  }
 }
 
 const pass = (message: string) => print(`  ok    ${message}`);
@@ -114,19 +138,23 @@ async function main(): Promise<void> {
   if (values["print-policy"]) {
     print(`\n${policy}\n`);
   }
-  const expected = expectedPolicyHash(values);
+  const expected = expectedPolicyHash(values, origin.hostname);
   if (!expected) {
     print(`  ??    Running policy ${channel.policySha256}`);
-    print("\nINCOMPLETE: pass --policy or --policy-sha256 to check which code is running.");
+    print(
+      "\nINCOMPLETE: this clone has no policy for that address, so it is unknown which code is running.",
+    );
+    print("Run git pull, or pass --policy or --policy-sha256.");
     process.exitCode = 3;
     return;
   }
   if (expected !== channel.policySha256) {
     throw new AttestationError(
-      `Different code is running.\n        expected ${expected}\n        running  ${channel.policySha256}`,
+      `Different code is running.\n        expected ${expected}\n        running  ${channel.policySha256}\n        If this clone is old, run git pull and try again.`,
     );
   }
   pass(`Running expected security policy (${channel.policySha256})`);
+  await printSource(channel.policySha256);
   if (!publiclyTrusted) {
     print("  note  Browsers will warn: the TLS certificate is not publicly trusted yet.");
   }

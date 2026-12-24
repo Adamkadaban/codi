@@ -1,0 +1,105 @@
+name: rebuild
+
+# Rebuilds every published deployment from its commit and compares the result with the policy that its server
+# runs. If they match, it signs a statement about it, which tools/verify.ts looks up.
+on:
+  push:
+    branches: [main]
+    paths: ["deployments/**", ".github/workflows/rebuild.yml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rebuild
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          names="$(find deployments -name '*.json' -printf '%f\n' 2>/dev/null | sed 's/\.json$//' |
+            grep -E '^[a-z0-9-]+$' | sort | jq -Rnc '[inputs]')"
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  rebuild:
+    needs: list
+    if: needs.list.outputs.names != '[]'
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.list.outputs.names) }}
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the commit it was built from
+        id: source
+        run: |
+          commit="$(jq -r '.commit // empty' "deployments/$NAME.json")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::deployments/$NAME.json names no commit"; exit 1; }
+          git merge-base --is-ancestor "$commit" HEAD || { echo "::error::$commit is not on main"; exit 1; }
+          git worktree add ../source "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - run: az extension add --name confcom --version 2.0.1 --only-show-errors
+      - name: Rebuild the image and its policy
+        id: rebuild
+        working-directory: ../source
+        run: |
+          deploy/build.sh "$RUNNER_TEMP/image.tar"
+          hash="$(deploy/policy.sh "$RUNNER_TEMP/image.tar" "$GITHUB_WORKSPACE/deployments/$NAME.json" "$RUNNER_TEMP/rebuilt.policy")"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      - name: Compare with the published policy
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+          HASH: ${{ steps.rebuild.outputs.hash }}
+        run: |
+          published="$(base64 -d "deployments/$NAME.policy" | sha256sum | cut -d' ' -f1)"
+          {
+            echo "| $NAME | |"
+            echo "| --- | --- |"
+            echo "| Commit | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$COMMIT |"
+            echo "| Published policy | \`$published\` |"
+            echo "| Rebuilt policy | \`$HASH\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$published" == "$HASH" ]] || { echo "::error::The published policy is not what this commit builds"; exit 1; }
+      - name: Sign the result
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.name }}.policy
+          subject-digest: sha256:${{ steps.rebuild.outputs.hash }}
+          predicate-type: https://github.com/${{ github.repository }}/rebuild/v1
+          predicate: '{"commit": "${{ steps.source.outputs.commit }}"}'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Check the running server
+        run: |
+          host="$(jq -r .settings.CD_PUBLIC_HOST "deployments/$NAME.json")"
+          if ! curl --silent --fail --max-time 10 --output /dev/null "https://$host/healthz"; then
+            echo "The server is asleep or gone, so there is nothing running to check." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node tools/verify.ts "https://$host" --check-only
+          echo "The running server uses this policy." >> "$GITHUB_STEP_SUMMARY"
