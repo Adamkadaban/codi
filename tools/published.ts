@@ -7,7 +7,7 @@ import { REPOSITORY } from "../src/lib/site.ts";
 const REPOSITORY_NAME = new URL(REPOSITORY).pathname.slice(1);
 const PREDICATE_TYPE = `${REPOSITORY}/rebuild/v1`;
 /** Any workflow in the repository can sign statements, but only this one on main compares the builds. */
-const SIGNER = `URI:${REPOSITORY}/.github/workflows/rebuild.yml@refs/heads/main`;
+const SIGNER = `URI:${REPOSITORY}/.github/workflows/rebuild-deployment.yml@refs/heads/main`;
 const ISSUER = "https://token.actions.githubusercontent.com";
 
 /** Sigstore's certificate authority, which issues a certificate to a workflow run, from https://github.com/sigstore/root-signing */

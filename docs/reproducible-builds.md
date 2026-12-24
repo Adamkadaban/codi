@@ -17,7 +17,7 @@ The [`rebuild` workflow](https://github.com/Adamkadaban/codi/actions/workflows/r
 ```sh
 base64 -d < deployments/<name>.policy > policy.rego
 gh attestation verify policy.rego --repo Adamkadaban/codi \
-  --signer-workflow Adamkadaban/codi/.github/workflows/rebuild.yml --source-ref refs/heads/main \
+  --signer-workflow Adamkadaban/codi/.github/workflows/rebuild-deployment.yml --source-ref refs/heads/main \
   --predicate-type https://github.com/Adamkadaban/codi/rebuild/v1
 ```
 

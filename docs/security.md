@@ -43,7 +43,7 @@ Requires Node.js 24 with no external dependencies. It verifies cryptographic sig
 3. The report includes the random nonce just sent by the verifier, preventing replay.
 4. The report binds the TLS public key of the active connection, preventing MITM interception.
 5. The storage key was generated inside the TEE under the same security policy.
-6. The security policy allows only the app and its eleven settings. An extra variable such as `NODE_OPTIONS` could run other code in a genuine image, so anything else in the policy has to match a template in the script.
+6. The security policy has no extra commands, settings or access. A variable such as `NODE_OPTIONS` could run other code in a genuine image, so everything except the image and its eleven settings has to match a template in the script. This says nothing about the image itself.
 7. The running security policy hash matches the policy published for that address in `deployments/`, or the one you pass with `--policy`.
 
 It prints `VERIFIED` only when all checks pass, along with the active config and CPTC portal URL (confirm that the portal URL is legitimate).
@@ -52,7 +52,7 @@ Unless `--check-only` is passed, the script stays running as a local HTTP proxy 
 
 With `--check-only`, the script exits with code 0 immediately after verification. Exit code 1 indicates a failed check; exit code 3 indicates that no policy is published for that address and none was passed, in which case the local proxy is not started.
 
-A matching policy proves the server is running the container image and settings described by that policy file. To tie it to the source, the `rebuild` workflow builds each published deployment again from its commit on GitHub's machines, and signs a statement if it gets the same policy. The script checks that signature and shows the commit. This relies on GitHub and on the owner of the repository, who could change the workflow to sign something else, although the commit history and the public signing log would show it. To rely on neither, [rebuild it yourself](./reproducible-builds.md).
+A matching policy proves the server is running the container image and settings described by that policy file. To tie it to the source, the `rebuild` workflow builds each published deployment again from its commit on GitHub's machines, and signs a statement if it gets the same policy. The script checks that signature and shows the commit. This relies on GitHub and on the owner of the repository, who could change the workflow to sign something else. To rely on neither, [rebuild it yourself](./reproducible-builds.md).
 
 The web app's `/verify` page only displays CLI instructions rather than checking attestation in the browser, because an untrusted server controls the web UI it serves.
 

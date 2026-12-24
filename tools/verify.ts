@@ -80,7 +80,7 @@ async function printSource(policySha256: string): Promise<void> {
     print(
       commit
         ? `  info  GitHub Actions rebuilt this policy from ${REPOSITORY}/tree/${commit}`
-        : "  note  GitHub Actions has not rebuilt this policy from the source. See docs/reproducible-builds.md.",
+        : "  note  GitHub Actions has not rebuilt this policy, so it could come from other source code. See docs/reproducible-builds.md.",
     );
   } catch (error) {
     print(`  note  Could not ask GitHub about the source: ${String(error)}`);
@@ -136,7 +136,7 @@ async function main(): Promise<void> {
     print(`\n${policy}\n`);
   }
   const settings = readPolicySettings(policy);
-  pass("Policy allows only this app, with no other command or settings");
+  pass("Policy has no extra commands, settings or access");
   print(`  info  Season profile "${settings.CD_PROFILE}", CPTC portal ${settings.CD_PORTAL_URL}`);
   const expected = expectedPolicyHash(values, origin.hostname);
   if (!expected) {
