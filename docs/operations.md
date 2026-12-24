@@ -14,7 +14,7 @@ deploy/codi.sh down <name>                     # delete everything
 | --------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `LOCATION`      | `eastus` | Azure region. Pass the same value to `down`.                                                                                           |
 | `IDLE_MINUTES`  | `20`     | Stop the container after this long without visitors. `0` disables it.                                                                  |
-| `IMAGE`         | not set  | Run this published image (`ghcr.io/...@sha256:...`) instead of a private registry                                                      |
+| `IMAGE`         | not set  | Run this published image (`ghcr.io/...@sha256:...`, not a tag) instead of a private registry                                           |
 | `PROTECT_VAULT` | `0`      | `1` makes the vault impossible to erase for 90 days. Always on outside the `demo` config, because the submission ledger depends on it. |
 | `ACME_STAGING`  | `0`      | `1` uses Let's Encrypt's staging service, which browsers don't trust                                                                   |
 
@@ -113,7 +113,7 @@ Under `portal` in the config file:
 
 The container exits when idle for `IDLE_MINUTES`, stopping compute billing. Only complete browser requests (`Sec-Fetch-Mode`) for pages or API routes reset the idle timer; `/api/status`, the verifier's attestation check, and automated internet scanners (which discover new deployments within minutes via Certificate Transparency logs) do not.
 
-Because the container stops when idle, `up` publishes a static wake-up page in Azure Blob Storage. Visiting it triggers an Azure Logic App that starts the container if stopped and redirects once `/healthz` responds (typically around a minute). The Logic App has permissions only to read and start containers in the deployment's resource group and write to the public `site` container, where it leaves the state for the page.
+Because the container stops when idle, `up` publishes a static wake-up page in Azure Blob Storage. Visiting it triggers an Azure Logic App that starts the container if stopped and redirects once `/healthz` responds (typically around a minute). The Logic App has permissions only to read and start containers in the deployment's resource group and write to the public `status` container, where it leaves the state for the page.
 
 ACI assigns a new public IP on every cold start, while DNS resolvers cache the previous record for up to five minutes (TTL). On cold starts, the wake-up page waits 40 seconds before polling the container hostname. Navigating directly to the container hostname while stopped can cache the stale IP before the new one is assigned.
 
@@ -126,6 +126,15 @@ https://<CD_STORAGE_ACCOUNT>.blob.core.windows.net/site/index.html
 `CD_STORAGE_ACCOUNT` is in `deployments/<name>.json`. Anyone with the link can start the container, even after `deploy/codi.sh stop`. To keep it off, disable the `cd-wake` Logic App in the Azure portal.
 
 The page is not covered by attestation. See [security.md](./security.md#what-isnt-covered).
+
+## Permissions
+
+`up` gives each part only what it needs:
+
+- The app can read and write the `sealed` and `released` containers, and can add keys and records to the vault. It can't disable, delete or purge any.
+- The mock portal can only pull its image. The placeholder that reserves the DNS name gets no permissions.
+- The Logic App can start container groups in the whole resource group, because `up` deletes and recreates the app's own.
+- You can write the wake-up page. As the owner of the subscription you can also give yourself more, which is why the app doesn't rely on any of this. See [security.md](./security.md).
 
 ## Costs
 
@@ -149,7 +158,7 @@ Storage and the Logic App are billed by use and are not in these figures.
 ## Day to day
 
 - `deploy/codi.sh status <name>` prints the container state. `Succeeded` means it exited cleanly after idle timeout.
-- `deploy/codi.sh logs <name>` prints container logs (no documents or credentials are logged).
+- `deploy/codi.sh logs <name>` prints container logs (no documents or credentials are logged, and unexpected errors only by type and place).
 - `node tools/verify.ts https://<host> --check-only` verifies attestation and exits. Omitting `--check-only` keeps the local key-pinned proxy running for browser access.
 - The TLS certificate renews while the container runs, once it has less than 30 days left.
 - A team that lost its key can issue a replacement under Sign in using a portal login, revoking the previous key.
@@ -194,7 +203,7 @@ With a protected vault, the purge is refused. The vault stays recoverable for 90
 | The verifier says "TLS connection does not terminate inside the attested container" | Something is intercepting TLS, such as a corporate proxy. Try another network.                                                                                                                                                    |
 | "The CPTC portal did not respond as expected"                                       | The portal settings don't match the portal. Run `pnpm check-portal <config>` to see where it stops. Before any upload, fix the file and redeploy. After that it can't be fixed without starting again.                            |
 | "... is not one of this season's Globals teams"                                     | The roster spells the team differently from the portal. The same limits apply.                                                                                                                                                    |
-| "Several teams are uploading right now" or "... doing this right now"               | At most 4 uploads run at once. They are redacted one after another, at about a second per page, and the form shows how many teams are ahead. Portal sign-ins run one at a time with nine waiting. Try again in a few minutes.     |
+| "Several teams are uploading right now" or "... doing this right now"               | At most 4 uploads run at once. They are redacted one after another, at about a second per page, and the form shows how many teams are ahead. Portal sign-ins run one at a time with 30 waiting. Try again in a few minutes.       |
 | "Too many failed sign-ins for that account"                                         | 10 wrong passwords for that username in 10 minutes. Wait ten minutes. Other accounts on the team still work.                                                                                                                      |
 | "The file check did not finish"                                                     | The model could not be downloaded from Hugging Face, or the check took over 8 minutes. The team can still submit. The log says why.                                                                                               |
 | An upload disconnects                                                               | No data arrived for 20 seconds; retry on a more stable connection.                                                                                                                                                                |

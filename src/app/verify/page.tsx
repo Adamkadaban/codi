@@ -33,7 +33,8 @@ node tools/verify.ts https://${host}`}</code>
           script prints <strong>VERIFIED</strong> and starts a local HTTP proxy pinned to the
           attested TLS public key. Access the site exclusively through that{" "}
           <code>http://localhost:...</code> URL so the upstream server cannot be substituted after
-          verification. If verification fails, do not enter credentials.
+          verification. If verification fails or is <strong>INCOMPLETE</strong>, do not enter
+          credentials.
         </p>
 
         <p>
@@ -49,7 +50,7 @@ node tools/verify.ts https://${host}`}</code>
             <dt>AMD SEV-SNP hardware isolation</dt>
             <dd>
               Validates the AMD certificate chain and confirms the container runs inside encrypted
-              VM memory with host debugging disabled.
+              VM memory with host debugging and migration disabled.
             </dd>
             <dt>Container image and configuration</dt>
             <dd>
@@ -70,7 +71,8 @@ node tools/verify.ts https://${host}`}</code>
             <dd>
               Submissions are recorded in a purge-protected Key Vault ledger before unlocking read
               access; if blob storage is rolled back or forked, the server detects the mismatch and
-              halts document downloads.
+              halts document downloads. Drafts are recorded there too, so a team is warned if an
+              older version is put back.
             </dd>
             <dt>Ephemeral portal credentials</dt>
             <dd>

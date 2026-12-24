@@ -9,10 +9,10 @@ The [`rebuild` workflow](https://github.com/Adamkadaban/codi/actions/workflows/r
 1. checks out the commit named in `deployments/<name>.json`, which must be on `main`
 2. builds the image and generates the policy
 3. fails if that isn't the published policy
-4. signs a statement with the commit and the policy hash, which goes into a public log
+4. signs a statement with the commit and the policy hash, which goes into a public log. This job runs nothing from the rebuilt commit.
 5. runs `tools/verify.ts` against the server, if it is awake
 
-`tools/verify.ts` looks up that statement, checks its signature and shows the commit. To do the same with a recent GitHub CLI, which also checks the public log:
+`tools/verify.ts` looks up that statement, checks its signature and shows the commit. It only accepts statements that `rebuild.yml` made on `main`, on a machine of GitHub's. Without one, the result is `INCOMPLETE`. To do the same with a recent GitHub CLI, which also checks the public log:
 
 ```sh
 base64 -d < deployments/<name>.policy > policy.rego
