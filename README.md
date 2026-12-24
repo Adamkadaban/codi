@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Adamkadaban/codi/actions/workflows/test.yml"><img alt="test" src="https://github.com/Adamkadaban/codi/actions/workflows/test.yml/badge.svg"></a>
+  <a href="https://github.com/Adamkadaban/codi/actions/workflows/rebuild.yml"><img alt="rebuild" src="https://github.com/Adamkadaban/codi/actions/workflows/rebuild.yml/badge.svg"></a>
   <img alt="AMD SEV-SNP" src="https://img.shields.io/badge/AMD-SEV--SNP-7b2d8b">
   <img alt="made with vibes" src="https://img.shields.io/badge/made_with-vibes-ff69b4">
 </p>
