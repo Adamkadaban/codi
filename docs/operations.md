@@ -158,7 +158,7 @@ Storage and the Logic App are billed by use and are not in these figures.
 ## Day to day
 
 - `deploy/codi.sh status <name>` prints the container state. `Succeeded` means it exited cleanly after idle timeout.
-- `deploy/codi.sh logs <name>` prints container logs (no documents or credentials are logged, and unexpected errors only by type and place).
+- `deploy/codi.sh logs <name>` prints container logs (no documents or credentials are logged, and errors from handling uploads only by type and place).
 - `node tools/verify.ts https://<host> --check-only` verifies attestation and exits. Omitting `--check-only` keeps the local key-pinned proxy running for browser access.
 - The TLS certificate renews while the container runs, once it has less than 30 days left.
 - A team that lost its key can issue a replacement under Sign in using a portal login, revoking the previous key.

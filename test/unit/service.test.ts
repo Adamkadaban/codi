@@ -528,6 +528,31 @@ describe("reviewing a draft", () => {
       ).rejects.toThrow("Check every file");
     });
 
+    it("after keeping a change out of the record, that change is refused in the first place", async () => {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      const [first] = await waitForChecks(accessKey);
+      const append = vi.spyOn(LocalLedger.prototype, "append").mockRejectedValue(new Error("off"));
+      const edits = blackOut(["Jordan Rivera"]);
+      await expect(
+        service.editDocument(accessKey, first.id, first.sha256, edits),
+      ).rejects.toThrow();
+      append.mockRestore();
+      const { wasRestored, draft } = await service.viewTeam(accessKey);
+      expect(wasRestored).toBe(false);
+      expect(draft![0].sha256).toBe(first.sha256);
+    });
+
+    it("does not mistake a change made through a second copy of the server for that", async () => {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      await waitForChecks(accessKey);
+      const copy = createService();
+      await copy.viewTeam(accessKey);
+      await markAllReviewed(accessKey);
+      const { wasRestored, draft } = await copy.viewTeam(accessKey);
+      expect(wasRestored).toBe(false);
+      expect(draft!.every(({ isReviewed }) => isReviewed)).toBe(true);
+    });
+
     it("leaves a draft alone that is the latest, also after a restart", async () => {
       const { accessKey } = await service.createDraft(input("alpha"));
       await waitForChecks(accessKey);

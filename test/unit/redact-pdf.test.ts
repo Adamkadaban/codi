@@ -191,6 +191,16 @@ describe("redactPdf", () => {
     expect(textOf(light.layout)).toContain("White on black");
   });
 
+  it("finds names that hidden letters interrupt", async () => {
+    const document = await PDFDocument.load(await makePdf("Report", ["Findings"]));
+    const page = document.getPage(0);
+    page.drawText("Jordan", { x: 50, y: 400, size: 12 });
+    page.drawText("qq", { x: 88.5, y: 400, size: 12, color: rgb(1, 1, 1) });
+    page.drawText("Rivera", { x: 102, y: 400, size: 12 });
+    const { layout } = await redact(Buffer.from(await document.save()), ["Jordan Rivera"]);
+    expect(textOf(layout)).not.toMatch(/jordan|rivera/i);
+  });
+
   it("blacks out names that are legible but too faint to keep as text", async () => {
     const document = await PDFDocument.load(await makePdf("Report", ["Findings"]));
     const shade = rgb(0.94, 0.94, 0.94);

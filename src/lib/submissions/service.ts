@@ -1,5 +1,4 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 
 import { normalizeTeamName, teamSlug } from "../config.ts";
 import {
@@ -17,7 +16,7 @@ import { logFailure } from "../log.ts";
 import type { Edits } from "../redaction/edit.ts";
 import { textOf, type PageLayout } from "../redaction/page-file.ts";
 import type { editInWorker, redactInWorker } from "../redaction/redact-in-worker.ts";
-import { DraftLog } from "../ledger/draft-log.ts";
+import { DraftLog, digestOf } from "../ledger/draft-log.ts";
 import { SubmissionLedger } from "../ledger/submission-ledger.ts";
 import type { LedgerStore } from "../ledger/store.ts";
 import type { StorageBackend } from "../storage/backend.ts";
@@ -546,7 +545,7 @@ export class SubmissionService {
   private updateDraftOf<T>(teamId: string, change: (state: CompetitionState) => T): Promise<T> {
     return this.draftLog.exclusively(async () => {
       await this.draftLog.refresh(teamId);
-      return this.updateAndRecord(teamId, change);
+      return this.recordAndUpdate(teamId, change);
     });
   }
 
@@ -555,39 +554,57 @@ export class SubmissionService {
    * server stopped in the middle of a change. Either way the team has to look through all of it again.
    */
   private refuseOldDraft(accessKey: string, isFinal = false): Promise<TeamRecord> {
+    const readTeam = async () => requireTeam(await this.states.read(), accessKey);
     return this.draftLog.exclusively(async () => {
-      const team = requireTeam(await this.states.read(), accessKey);
+      const team = await readTeam();
       const { teamId } = team;
       if (!team.draft) return team;
-      await (isFinal ? this.draftLog.refresh(teamId) : this.draftLog.prepare(teamId));
-      if (this.draftLog.isLatest(teamId, team)) return team;
-      return this.updateAndRecord(teamId, (state) =>
+      if (!isFinal) {
+        await this.draftLog.prepare(teamId);
+        if (this.draftLog.isLatest(teamId, team)) return team;
+      }
+      await this.draftLog.refresh(teamId);
+      const current = await readTeam();
+      if (!current.draft || this.draftLog.isLatest(teamId, current)) return current;
+      return this.recordAndUpdate(teamId, (state) =>
         structuredClone(requireTeam(state, accessKey)),
       );
     });
   }
 
-  private async updateAndRecord<T>(
+  /**
+   * Records a change before making it. The other way around, the operator could block the record, let the team think
+   * that all is well, and then put back the version that is still recorded as the latest.
+   */
+  private async recordAndUpdate<T>(
     teamId: string,
     change: (state: CompetitionState) => T,
   ): Promise<T> {
-    let changed: TeamRecord | undefined;
-    const result = await this.states.update((state) => {
+    const apply = (state: CompetitionState, isLatest: boolean) => {
       const team = state.teams[teamId];
-      // After a lost response the update runs again and finds its own result.
-      const isOwnResult = changed !== undefined && isDeepStrictEqual(team, changed);
-      if (team?.draft && !isOwnResult && !this.draftLog.isLatest(teamId, team)) {
+      if (team?.draft && !isLatest) {
         team.draft.forEach((document) => (document.isReviewed = false));
         team.wasRestored = true;
       }
-      const value = change(state);
+      return change(state);
+    };
+
+    const planned = await this.states.read();
+    const before = digestOf(planned.teams[teamId]);
+    const wasLatest = this.draftLog.isLatest(teamId, planned.teams[teamId]);
+    apply(planned, wasLatest);
+    await this.draftLog.record(teamId, planned.teams[teamId]);
+
+    let changed: TeamRecord | undefined;
+    const result = await this.states.update((state) => {
+      const team = state.teams[teamId];
+      const isUntouched = wasLatest && digestOf(team) === before;
+      // After a lost response the update runs again and finds its own result, which is already recorded.
+      const value = apply(state, isUntouched || this.draftLog.isLatest(teamId, team));
       changed = structuredClone(state.teams[teamId]);
       return value;
     });
-    // The change is saved either way. Without a record, the team has to look through its draft again.
-    await this.draftLog.record(teamId, changed).catch((error: unknown) => {
-      logFailure("Could not record the latest draft", error);
-    });
+    await this.draftLog.record(teamId, changed);
     return result;
   }
 

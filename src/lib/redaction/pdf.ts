@@ -123,19 +123,21 @@ async function redactPage(
     { ...picture.added, kind: "picture" },
     { ...picture.known, kind: "reread" },
   ];
-  // Searches all of the layer, because a letter that is too faint or crowded to be kept may still be legible.
-  const result = blackOut([{ ...everything, kind: "layer" }, ...pictures], terms);
-  const [searched, ...others] = result.texts;
+  // Searches all of the layer, because a letter that is too faint or crowded to be kept may still be legible, and
+  // then what is kept, because hidden letters may have stood in the middle of a name.
+  const first = blackOut([{ ...everything, kind: "layer" }, ...pictures], terms);
+  const [searched, ...others] = first.texts;
+  const second = blackOut([withoutHidden(searched, hidden), ...others], terms);
   const canvas = { data: bitmap.data, width: bitmap.width, height: bitmap.height, channels: 4 };
-  for (const box of result.boxes) paintBlack(canvas, box, scale);
+  for (const box of [...first.boxes, ...second.boxes]) paintBlack(canvas, box, scale);
   return {
     page: {
       width,
       height,
       jpeg: await encodePage(canvas, Math.round((width * OUTPUT_DPI) / POINTS_PER_INCH)),
-      texts: [withoutHidden(searched, hidden), ...others],
+      texts: second.texts,
     },
-    redactionCount: result.count,
+    redactionCount: first.count + second.count,
     originalLength: readableLength([{ texts: [{ ...layer, kind: "layer" }, ...pictures] }]),
     isUnclear: picture.isUnclear,
   };

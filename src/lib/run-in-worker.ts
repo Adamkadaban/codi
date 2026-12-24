@@ -21,7 +21,10 @@ function newWorkerUser(): string[] | null {
 
 /** Ends whatever a worker may have left running. As its user, this can't reach any other process. */
 async function endAllOf([command, ...user]: string[]): Promise<void> {
-  const ending = spawn(command, [...user, "/bin/sh", "-c", "kill -9 -1"], { stdio: "ignore" });
+  const ending = spawn(command, [...user, "/bin/sh", "-c", "kill -9 -1"], {
+    env: { NODE_ENV: process.env.NODE_ENV }, // not ours, which what is left could read
+    stdio: "ignore",
+  });
   await new Promise((done) => ending.once("close", done).once("error", done));
 }
 

@@ -96,7 +96,7 @@ function contextOf(teamId: string): string {
 }
 
 /** Covers everything that a team decides about its draft. What the check says about a file isn't part of that. */
-function digestOf(team: TeamRecord | undefined): string {
+export function digestOf(team: TeamRecord | undefined): string {
   const content = team?.draft && {
     accessKeyHash: team.accessKeyHash,
     terms: team.terms,

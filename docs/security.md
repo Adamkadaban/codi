@@ -99,4 +99,4 @@ The web app's `/verify` page only displays CLI instructions rather than checking
 - Network traffic timing and payload sizes. The app does not log client IP addresses, though Azure's networking layer observes them.
 - Blob names, sizes and timestamps. Names contain a hash of the team name, so the operator can tell which team uploaded and when.
 - How many teams have submitted. This is public. The number of versions in the vault also shows how often each team changed its draft.
-- Deleted or replaced encrypted blobs, which Azure keeps for 14 days.
+- Deleted or replaced encrypted blobs, which Azure keeps for 14 days. If the server stops in the middle of a change, it can leave an unused one behind.
