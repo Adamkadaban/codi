@@ -39,5 +39,10 @@ json.dump(
 PY
 az confcom acipolicygen --input "$work/input.json" --tar "$IMAGE_TAR" --omit-id --outraw \
   --only-show-errors | python3 deploy/anchor-policy.py >"$work/policy.rego"
+node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  const { readPolicySettings } = await import(`${process.cwd()}/src/lib/attestation/policy.ts`);
+  try { readPolicySettings(readFileSync(process.argv[1], "utf8")); }
+  catch (error) { console.error(error.message); process.exit(1); }' "$work/policy.rego"
 base64 --wrap=0 "$work/policy.rego" >"$OUTPUT"
 sha256sum "$work/policy.rego" | cut -d' ' -f1

@@ -6,6 +6,7 @@ import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 
 import { verifyEvidence, type AttestationResponse } from "../src/lib/attestation/evidence.ts";
+import { readPolicySettings } from "../src/lib/attestation/policy.ts";
 import { AttestationError, spkiSha256 } from "../src/lib/attestation/snp.ts";
 import { REPOSITORY } from "../src/lib/site.ts";
 import { startPinnedProxy } from "./pinned-proxy.ts";
@@ -72,7 +73,7 @@ function print(text: string): void {
   console.log(text.replace(/[^\x20-\x7e\n]/g, "?"));
 }
 
-/** Says which source the policy comes from. That relies on GitHub, so it is not one of the checks. */
+/** Says which source the policy comes from. That relies on GitHub and the repository owner, so it is not a check. */
 async function printSource(policySha256: string): Promise<void> {
   try {
     const commit = await findRebuiltCommit(policySha256);
@@ -131,13 +132,12 @@ async function main(): Promise<void> {
   pass("Storage key generated inside the TEE under the same security policy");
 
   const policy = Buffer.from(body.channel.securityPolicy, "base64").toString("utf8");
-  const setting = (name: string) => new RegExp(`"${name}=([^"]*)"`).exec(policy)?.[1] ?? "unknown";
-  print(
-    `  info  Season profile "${setting("CD_PROFILE")}", CPTC portal ${setting("CD_PORTAL_URL")}`,
-  );
   if (values["print-policy"]) {
     print(`\n${policy}\n`);
   }
+  const settings = readPolicySettings(policy);
+  pass("Policy allows only this app, with no other command or settings");
+  print(`  info  Season profile "${settings.CD_PROFILE}", CPTC portal ${settings.CD_PORTAL_URL}`);
   const expected = expectedPolicyHash(values, origin.hostname);
   if (!expected) {
     print(`  ??    Running policy ${channel.policySha256}`);

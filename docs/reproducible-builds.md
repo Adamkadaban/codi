@@ -12,7 +12,7 @@ The [`rebuild` workflow](https://github.com/Adamkadaban/codi/actions/workflows/r
 4. signs a statement with the commit and the policy hash, which goes into a public log
 5. runs `tools/verify.ts` against the server, if it is awake
 
-`tools/verify.ts` looks up that statement and shows the commit. To check its signature as well, with a recent GitHub CLI:
+`tools/verify.ts` looks up that statement, checks its signature and shows the commit. To do the same with a recent GitHub CLI, which also checks the public log:
 
 ```sh
 base64 -d < deployments/<name>.policy > policy.rego
@@ -21,7 +21,7 @@ gh attestation verify policy.rego --repo Adamkadaban/codi \
   --predicate-type https://github.com/Adamkadaban/codi/rebuild/v1
 ```
 
-This relies on GitHub. The rest of this page is for checking without it.
+This relies on GitHub, and on the owner of the repository not having changed the workflow to sign something else. The rest of this page is for checking without either.
 
 ## Rebuild it yourself
 
@@ -56,7 +56,7 @@ base64 -d < deployments/<name>.policy | sha256sum
 cmp rebuilt.policy deployments/<name>.policy && echo same
 ```
 
-If they match, the server runs the code you just built, with the settings in `deployments/<name>.json`. Read that file too, especially `CD_PORTAL_URL`. To see what the policy covers, decode it with `base64 -d`.
+If they match, the server runs the code you just built, with the settings in `deployments/<name>.json`. `policy.sh` refuses settings that Codi doesn't use, but read that file too, especially `CD_PORTAL_URL`. To see what the policy covers, decode it with `base64 -d`.
 
 The `reproducible` job in the `test` workflow, which is started by hand, builds the image twice from scratch and fails if the results differ. Both builds run on one machine, so a rebuild on yours is a stronger check.
 
