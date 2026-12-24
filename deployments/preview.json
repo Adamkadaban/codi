@@ -1,9 +1,9 @@
 {
-  "commit": "6a8dea42833b5fb2deb59e47f8e35b60cf36fe08",
+  "commit": "96aef8b0c727adba1f6ede1c076f2fcd7c122d82",
   "settings": {
     "CD_ACME_DIRECTORY": "https://acme-v02.api.letsencrypt.org/directory",
     "CD_DEPLOYMENT": "preview",
-    "CD_IDENTITY_CLIENT_ID": "a31ca631-9fa0-41b3-bcc8-c2e93d3bc569",
+    "CD_IDENTITY_CLIENT_ID": "561dfbe9-35e4-400e-9c9c-d7bcf9b0df23",
     "CD_IDLE_MINUTES": "60",
     "CD_MAA_HOST": "sharedeus.eus.attest.azure.net",
     "CD_MODE": "tee",
