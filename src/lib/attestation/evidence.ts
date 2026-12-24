@@ -56,6 +56,7 @@ export function verifyEvidence<P extends Claims["purpose"]>(
 ): VerifiedEvidence<Extract<Claims, { purpose: P }>> {
   const report = verifySnpReport(decode(evidence.report), evidence.amdCertificateChain);
   if (report.debuggable) throw new AttestationError("Guest allows host debugging");
+  if (report.migratable) throw new AttestationError("Guest can be moved by the host");
   if (report.vmpl !== 0) throw new AttestationError(`Unexpected VMPL ${report.vmpl}`);
 
   const endorsement = verifyUvmEndorsement(decode(evidence.uvmEndorsement));

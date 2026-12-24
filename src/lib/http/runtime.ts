@@ -55,6 +55,9 @@ function createRuntime(): Runtime {
   const competition = loadConfig(profile);
   // The address is also a setting, because the policy that teams verify shows it.
   const portal = { ...competition.portal, url: setting("CD_PORTAL_URL", competition.portal.url) };
+  if (isProduction && profile !== DEMO_PROFILE && portal.url !== competition.portal.url) {
+    throw new Error("CD_PORTAL_URL is not the portal in the season's config");
+  }
   const service = new SubmissionService({
     config: competition,
     portal: (credentials) => fetchPortal(portal, credentials),

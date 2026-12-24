@@ -8,7 +8,20 @@ const REPOSITORY_NAME = new URL(REPOSITORY).pathname.slice(1);
 const PREDICATE_TYPE = `${REPOSITORY}/rebuild/v1`;
 /** Any workflow in the repository can sign statements, but only this one on main compares the builds. */
 const SIGNER = `URI:${REPOSITORY}/.github/workflows/rebuild-deployment.yml@refs/heads/main`;
-const ISSUER = "https://token.actions.githubusercontent.com";
+/**
+ * What else GitHub vouched for, by the last number of its extension in the certificate. The name above is only that
+ * of the called workflow, which other workflows can call from other branches with their own version of the files.
+ */
+const CLAIMS: Record<number, string> = {
+  8: "https://token.actions.githubusercontent.com", // who issued the identity
+  11: "github-hosted", // where it ran
+  12: REPOSITORY,
+  14: "refs/heads/main",
+  18: `${REPOSITORY}/.github/workflows/rebuild.yml@refs/heads/main`, // the workflow that was started
+};
+/** 1.3.6.1.4.1.57264.1, without the last number. */
+const FULCIO_EXTENSION = Buffer.from("060a2b0601040183bf3001", "hex");
+const UTF8_STRING = 0x0c;
 
 /** Sigstore's certificate authority, which issues a certificate to a workflow run, from https://github.com/sigstore/root-signing */
 const FULCIO = new X509Certificate(`-----BEGIN CERTIFICATE-----
@@ -67,13 +80,17 @@ export async function findRebuiltCommit(policySha256: string): Promise<string | 
 export function rebuiltCommit(
   { dsseEnvelope, verificationMaterial }: Bundle,
   policySha256: string,
+  authority = FULCIO,
 ): string | null {
   const certificate = new X509Certificate(
     Buffer.from(verificationMaterial.certificate.rawBytes, "base64"),
   );
-  const isGenuine = certificate.checkIssued(FULCIO) && certificate.verify(FULCIO.publicKey);
+  const isGenuine = certificate.checkIssued(authority) && certificate.verify(authority.publicKey);
   if (!isGenuine || certificate.subjectAltName !== SIGNER) return null;
-  if (!certificate.raw.includes(ISSUER)) return null;
+  const isFromMain = Object.entries(CLAIMS).every(
+    ([number, value]) => extensionOf(certificate.raw, Number(number)) === value,
+  );
+  if (!isFromMain) return null;
 
   const payload = Buffer.from(dsseEnvelope.payload, "base64");
   const { payloadType } = dsseEnvelope;
@@ -90,4 +107,24 @@ export function rebuiltCommit(
   const isAboutPolicy = subject.some(({ digest }) => digest.sha256 === policySha256);
   if (!isAboutPolicy || predicateType !== PREDICATE_TYPE) return null;
   return COMMIT.test(predicate.commit ?? "") ? predicate.commit! : null;
+}
+
+/** Reads one of Fulcio's extensions: an object identifier, then a string wrapped in a byte string. */
+function extensionOf(certificate: Buffer, number: number): string | null {
+  const identifier = Buffer.concat([FULCIO_EXTENSION, Buffer.from([number])]);
+  const at = certificate.indexOf(identifier);
+  if (at === -1 || certificate.indexOf(identifier, at + 1) !== -1) return null;
+  const wrapper = readValue(certificate, at + identifier.length, 0x04);
+  const text = wrapper && readValue(wrapper, 0, UTF8_STRING);
+  return text ? text.toString("utf8") : null;
+}
+
+/** Reads one DER value of an expected type, with a length of up to two bytes. */
+function readValue(data: Buffer, at: number, type: number): Buffer | null {
+  if (data[at] !== type) return null;
+  const first = data[at + 1];
+  if (first < 0x80) return data.subarray(at + 2, at + 2 + first);
+  if (first === 0x81) return data.subarray(at + 3, at + 3 + data[at + 2]);
+  if (first === 0x82) return data.subarray(at + 4, at + 4 + data.readUInt16BE(at + 2));
+  return null;
 }

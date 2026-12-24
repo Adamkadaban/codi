@@ -36,4 +36,16 @@ describe("getRuntime", () => {
     const { getRuntime } = await import("@/lib/http/runtime");
     expect(() => getRuntime()).toThrow("CD_SECRET_FD");
   });
+
+  it("refuses a portal other than the one in the season's config", async () => {
+    useTeeEnvironment();
+    vi.stubEnv("CD_PROFILE", "season");
+    vi.doMock("@/lib/config", async (original) => {
+      const actual = await original<typeof import("@/lib/config")>();
+      return { ...actual, loadConfig: () => actual.loadConfig("demo") };
+    });
+    const { getRuntime } = await import("@/lib/http/runtime");
+    expect(() => getRuntime()).toThrow("CD_PORTAL_URL is not the portal");
+    vi.doUnmock("@/lib/config");
+  });
 });

@@ -49,6 +49,17 @@ describe("readPolicySettings", () => {
     expect(() => readPolicySettings(changed)).toThrow(/doesn't need|does not fix/);
   });
 
+  it.each([
+    ["CD_MAA_HOST", "sharedevil.eus.attest.azure.net"],
+    ["CD_MODE", "local"],
+    ["CD_PORTAL_URL", "https://scoring.cp.tc@evil.example"],
+    ["CD_PORTAL_URL", "https://evil.example/?https://scoring.cp.tc"],
+  ])("refuses %s=%s", (name, value) => {
+    const changed = policy.replace(new RegExp(`${name}=[^"]*`), `${name}=${value}`);
+    expect(changed).toContain(value);
+    expect(() => readPolicySettings(changed)).toThrow(/names another|unusual portal/);
+  });
+
   it("refuses rules that only have to match part of a variable", () => {
     const { channel } = JSON.parse(fixture("live-response.json")) as {
       channel: { securityPolicy: string };

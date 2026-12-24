@@ -38,3 +38,12 @@ describe("readEnvironment", () => {
     expect(withValue("CD_ACME_DIRECTORY", "https://ca.evil.example/")).toThrow("CD_ACME_DIRECTORY");
   });
 });
+
+describe("addresses the operator chooses", () => {
+  it("only accepts Microsoft's attestation service and a plain portal address", () => {
+    const evil = "https://scoring.cp.tc@evil.example";
+    expect(() => readEnvironment({ ...complete, CD_PORTAL_URL: evil })).toThrow("CD_PORTAL_URL");
+    const own = "sharedevil.eus.attest.azure.net";
+    expect(() => readEnvironment({ ...complete, CD_MAA_HOST: own })).toThrow("CD_MAA_HOST");
+  });
+});

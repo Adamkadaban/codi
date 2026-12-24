@@ -12,6 +12,7 @@ const SIGNED_SIZE = 0x2a0;
 const SIGNATURE_COMPONENT_SIZE = 72;
 const P384_SIZE = 48;
 const ECDSA_P384_SHA384 = 1;
+const POLICY_MIGRATION_BIT = 1n << 18n;
 const POLICY_DEBUG_BIT = 1n << 19n;
 
 export class AttestationError extends Error {
@@ -25,6 +26,8 @@ export interface SnpReport {
   version: number;
   vmpl: number;
   debuggable: boolean;
+  /** Whether the host may name an agent that can read the memory in order to move it to another machine. */
+  migratable: boolean;
   reportData: Buffer;
   measurement: string;
   hostData: string;
@@ -40,6 +43,7 @@ export function parseSnpReport(raw: Buffer): SnpReport {
     version: raw.readUInt32LE(0x00),
     vmpl: raw.readUInt32LE(0x30),
     debuggable: (raw.readBigUInt64LE(0x08) & POLICY_DEBUG_BIT) !== 0n,
+    migratable: (raw.readBigUInt64LE(0x08) & POLICY_MIGRATION_BIT) !== 0n,
     reportData: Buffer.from(raw.subarray(0x50, 0x90)),
     measurement: raw.subarray(0x90, 0xc0).toString("hex"),
     hostData: raw.subarray(0xc0, 0xe0).toString("hex"),

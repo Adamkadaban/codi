@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 
 import { AttestationError } from "./snp.ts";
 
+/** Decides on the release of the storage key. Only Microsoft's own instance, because an operator can create others. */
+export const ATTESTATION_HOST = "sharedeus.eus.attest.azure.net";
+/** An address without a user name, path or anything else that could hide where it leads. */
+export const PORTAL_URL = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?$/;
+
 const SETTINGS = [
   "CD_ACME_DIRECTORY",
   "CD_DEPLOYMENT",
@@ -45,6 +50,12 @@ export function readPolicySettings(policy: string): Record<string, string> {
     throw new AttestationError(
       `The security policy allows something that Codi doesn't need (shape ${shape})`,
     );
+  }
+  if (settings.CD_MODE !== "tee" || settings.CD_MAA_HOST !== ATTESTATION_HOST) {
+    throw new AttestationError("The security policy names another mode or attestation service");
+  }
+  if (!PORTAL_URL.test(settings.CD_PORTAL_URL)) {
+    throw new AttestationError("The security policy has an unusual portal address");
   }
   return settings;
 }

@@ -41,6 +41,7 @@ export class KeyVault {
             { claim: "x-ms-attestation-type", equals: "sevsnpvm" },
             { claim: "x-ms-compliance-status", equals: "azure-compliant-uvm" },
             { claim: "x-ms-sevsnpvm-is-debuggable", equals: "false" },
+            { claim: "x-ms-sevsnpvm-migration-allowed", equals: "false" },
             { claim: GUEST_SVN_CLAIM, greaterOrEquals: MINIMUM_GUEST_SVN },
             { claim: "x-ms-sevsnpvm-hostdata", equals: policySha256 },
           ],

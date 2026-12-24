@@ -1,3 +1,5 @@
+import { ATTESTATION_HOST, PORTAL_URL } from "../src/lib/attestation/policy.ts";
+
 export type Environment = TeeEnvironment | LocalEnvironment;
 
 interface CommonEnvironment {
@@ -23,8 +25,6 @@ export interface LocalEnvironment extends CommonEnvironment {
 }
 
 const DEMO_PROFILE = "demo";
-/** Microsoft's shared attestation instances; a custom instance could be configured by the operator to lie. */
-const SHARED_MAA_HOST = /^shared[a-z0-9]+\.[a-z0-9]+\.attest\.azure\.net$/;
 const ACME_DIRECTORY = /^https:\/\/acme-(staging-)?v02\.api\.letsencrypt\.org\/directory$/;
 
 /**
@@ -42,7 +42,7 @@ export function readEnvironment(source: NodeJS.ProcessEnv): Environment {
     deployment: need("CD_DEPLOYMENT", /^[a-z0-9-]+$/),
     publicHost: need("CD_PUBLIC_HOST", /^[a-z0-9.-]+$/),
     profile: need("CD_PROFILE", /^[a-z0-9-]+$/),
-    portalUrl: need("CD_PORTAL_URL", /^https?:\/\/[^\s]+$/),
+    portalUrl: need("CD_PORTAL_URL", PORTAL_URL),
     idleMinutes: Number(need("CD_IDLE_MINUTES", /^\d{1,5}$/)),
   };
   if (common.profile !== DEMO_PROFILE && !common.portalUrl.startsWith("https://")) {
@@ -54,10 +54,14 @@ export function readEnvironment(source: NodeJS.ProcessEnv): Environment {
   return {
     ...common,
     mode: "tee",
-    maaHost: need("CD_MAA_HOST", SHARED_MAA_HOST),
+    maaHost: need("CD_MAA_HOST", exactly(ATTESTATION_HOST)),
     acmeDirectory: need("CD_ACME_DIRECTORY", ACME_DIRECTORY),
     storageAccount: need("CD_STORAGE_ACCOUNT", /^[a-z0-9]{3,24}$/),
     vaultName: need("CD_VAULT_NAME", /^[a-zA-Z0-9-]{3,24}$/),
     identityClientId: need("CD_IDENTITY_CLIENT_ID", /^[0-9a-f-]{36}$/),
   };
+}
+
+function exactly(value: string): RegExp {
+  return new RegExp(`^${value.replaceAll(".", "\\.")}$`);
 }

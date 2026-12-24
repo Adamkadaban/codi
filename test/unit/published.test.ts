@@ -1,4 +1,4 @@
-import { webcrypto } from "node:crypto";
+import { KeyObject, X509Certificate, sign, webcrypto } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,19 +44,77 @@ describe("rebuiltCommit", () => {
     expect(rebuiltCommit(changed, POLICY)).toBeNull();
   });
 
-  it("refuses a certificate that only claims to be the workflow", async () => {
+  /** A certificate like Fulcio's, from an authority of our own, with what GitHub would vouch for. */
+  async function issue(claims: Record<number, string>) {
     x509.cryptoProvider.set(webcrypto as Crypto);
     const signingAlgorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
-    const keys = await webcrypto.subtle.generateKey(signingAlgorithm, true, ["sign", "verify"]);
-    const signer =
-      "https://github.com/Adamkadaban/codi/.github/workflows/rebuild-deployment.yml@refs/heads/main";
-    const forged = await x509.X509CertificateGenerator.createSelfSigned({
+    const newKeys = async () =>
+      (await webcrypto.subtle.generateKey(signingAlgorithm, true, [
+        "sign",
+        "verify",
+      ])) as CryptoKeyPair;
+    const authorityKeys = await newKeys();
+    const authority = await x509.X509CertificateGenerator.createSelfSigned({
       name: "O=sigstore.dev, CN=sigstore-intermediate",
       signingAlgorithm,
-      keys: keys as CryptoKeyPair,
-      extensions: [new x509.SubjectAlternativeNameExtension([{ type: "url", value: signer }])],
+      keys: authorityKeys,
     });
-    const certificate = { rawBytes: Buffer.from(forged.rawData).toString("base64") };
-    expect(rebuiltCommit({ ...genuine, verificationMaterial: { certificate } }, POLICY)).toBeNull();
+    const keys = await newKeys();
+    const extensions = Object.entries(claims).map(([number, value]) => {
+      const text = Buffer.from(value);
+      const length = text.length < 0x80 ? [text.length] : [0x81, text.length];
+      const encoded = Buffer.concat([Buffer.from([0x0c, ...length]), text]);
+      return new x509.Extension(`1.3.6.1.4.1.57264.1.${number}`, false, encoded);
+    });
+    const signer = `${CODI}/.github/workflows/rebuild-deployment.yml@refs/heads/main`;
+    const certificate = await x509.X509CertificateGenerator.create({
+      subject: "CN=workflow",
+      issuer: authority.subject,
+      signingAlgorithm,
+      signingKey: authorityKeys.privateKey,
+      publicKey: keys.publicKey,
+      extensions: [
+        new x509.SubjectAlternativeNameExtension([{ type: "url", value: signer }]),
+        ...extensions,
+      ],
+    });
+    const { payload, payloadType } = genuine.dsseEnvelope;
+    const content = Buffer.from(payload, "base64");
+    const header = `DSSEv1 ${payloadType.length} ${payloadType} ${content.length} `;
+    const key = KeyObject.from(keys.privateKey);
+    const sig = sign("sha256", Buffer.concat([Buffer.from(header), content]), key);
+    const statement = {
+      dsseEnvelope: { ...genuine.dsseEnvelope, signatures: [{ sig: sig.toString("base64") }] },
+      verificationMaterial: {
+        certificate: { rawBytes: Buffer.from(certificate.rawData).toString("base64") },
+      },
+    };
+    return { statement, authority: new X509Certificate(Buffer.from(authority.rawData)) };
+  }
+
+  const CODI = "https://github.com/Adamkadaban/codi";
+  const fromMain = {
+    8: "https://token.actions.githubusercontent.com",
+    11: "github-hosted",
+    12: CODI,
+    14: "refs/heads/main",
+    18: `${CODI}/.github/workflows/rebuild.yml@refs/heads/main`,
+  };
+
+  it("refuses a certificate from anyone but Sigstore", async () => {
+    const { statement, authority } = await issue(fromMain);
+    expect(rebuiltCommit(statement, POLICY, authority)).toBe(COMMIT);
+    expect(rebuiltCommit(statement, POLICY)).toBeNull();
+  });
+
+  it.each([
+    ["another branch that calls the workflow on main", { 14: "refs/heads/throwaway" }],
+    ["another repository that calls it", { 12: "https://github.com/evil/codi" }],
+    ["another workflow", { 18: `${CODI}/.github/workflows/evil.yml@refs/heads/main` }],
+    ["the operator's own runner", { 11: "self-hosted" }],
+    ["another identity provider", { 8: "https://token.actions.githubusercontent.com.evil" }],
+  ])("refuses a statement from %s", async (_who, change) => {
+    const { statement, authority } = await issue({ ...fromMain, ...change });
+    expect(rebuiltCommit(statement, POLICY, authority)).toBeNull();
   });
 });

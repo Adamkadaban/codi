@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { RedactionError } from "@/lib/errors";
 import { DEVELOPMENT_MODELS, fetchModels } from "@/lib/ocr/models";
 import { TextReader } from "@/lib/ocr/reader";
+import { blackOut } from "@/lib/redaction/black-out";
 import { editPages } from "@/lib/redaction/edit";
-import { readPages, textOf, unpack } from "@/lib/redaction/page-file";
+import { readPages, textOf } from "@/lib/redaction/page-file";
 import { redactPdf } from "@/lib/redaction/pdf";
 import { openPdf, readPageText, type Box } from "@/lib/redaction/pdf-engine";
 import { redactInWorker } from "@/lib/redaction/redact-in-worker";
@@ -251,14 +252,12 @@ describe("editPages", () => {
     }
   });
 
-  it("leaves no text behind that the paint around an area hides", async () => {
-    const line = "PIN 4071118 for the vault";
-    const redacted = await redact(await makeScan([line], { layer: [line] }), []);
-    const { text, boxes } = redacted.layout[0].texts.map(unpack).find((read) => read.text)!;
-    const digits = boxes.slice(text.indexOf("4071118"), text.indexOf("4071118") + 7) as Box[];
-    const area = { page: 1, ...digits[0], right: digits[6].left };
-    const { layout } = await editPages(redacted, { areas: [area], terms: [] });
-    expect(textOf(layout)).toMatch(/PIN \[redacted\] for the vault/);
+  it("leaves no text behind that the paint around an area hides", () => {
+    const box = (left: number, right: number): Box => ({ left, right, top: 0, bottom: 10 });
+    const own = { kind: "layer" as const, text: "78", boxes: [box(0, 10), box(10, 20)] };
+    const recognized = { kind: "reread" as const, text: "78", boxes: [box(-4, 18), box(12, 24)] };
+    const { texts } = blackOut([own, recognized], [], [box(0, 8)]);
+    expect(texts[0].text).toBe("[redacted]");
   });
 
   it("keeps text that can still be read below the edge of an area", async () => {

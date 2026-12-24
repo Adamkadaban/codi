@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { PORTAL_URL } from "./attestation/policy.ts";
 import { ConfigError } from "./errors.ts";
 import type { CompetitionConfig } from "./types.ts";
 
@@ -48,7 +49,7 @@ export function loadConfig(profile: string, root = configRoot): CompetitionConfi
 function requirePortal(portal: unknown, needsFeedback: boolean): void {
   if (!isRecord(portal)) throw new ConfigError("'portal' must be an object");
   requireText(portal, "url");
-  if (!/^https?:\/\/[^/\s]+$/.test(portal.url as string)) {
+  if (!PORTAL_URL.test(portal.url as string)) {
     throw new ConfigError("'url' must look like https://portal.example, without a path");
   }
   for (const key of PORTAL_PATHS) requireText(portal, key);
