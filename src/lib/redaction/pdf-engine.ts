@@ -21,6 +21,7 @@ interface PdfiumModule {
   _FPDFPage_CountObjects(page: number): number;
   _FPDFPage_GetObject(page: number, index: number): number;
   _FPDFPageObj_GetType(object: number): number;
+  _FPDFTextObj_SetTextRenderMode(object: number, mode: number): number;
   _FPDFFormObj_CountObjects(form: number): number;
   _FPDFFormObj_GetObject(form: number, index: number): number;
   _malloc(size: number): number;
@@ -83,6 +84,8 @@ export function flattenPages(document: PDFiumDocument): boolean {
   return succeeded;
 }
 
+const TEXT_OBJECT = 1;
+const INVISIBLE = 3;
 const IMAGE_OBJECT = 3;
 const FORM_OBJECT = 5;
 const MAX_FORM_DEPTH = 8;
@@ -103,6 +106,23 @@ export function hasImages(page: PDFiumPage): boolean {
   return indices(pdfium._FPDFPage_CountObjects(pageIdx)).some((index) =>
     containsImage(pdfium._FPDFPage_GetObject(pageIdx, index), 0),
   );
+}
+
+/** Stops a page from drawing its text, until it is closed. Shows what the text adds to the picture. */
+export function hideText(page: PDFiumPage): void {
+  const { module: pdfium, pageIdx } = page as unknown as { module: PdfiumModule; pageIdx: number };
+
+  const hide = (object: number, depth: number): void => {
+    const type = pdfium._FPDFPageObj_GetType(object);
+    if (type === TEXT_OBJECT) pdfium._FPDFTextObj_SetTextRenderMode(object, INVISIBLE);
+    if (type !== FORM_OBJECT || depth === MAX_FORM_DEPTH) return;
+    for (const index of indices(pdfium._FPDFFormObj_CountObjects(object))) {
+      hide(pdfium._FPDFFormObj_GetObject(object, index), depth + 1);
+    }
+  };
+  for (const index of indices(pdfium._FPDFPage_CountObjects(pageIdx))) {
+    hide(pdfium._FPDFPage_GetObject(pageIdx, index), 0);
+  }
 }
 
 function indices(count: number): number[] {

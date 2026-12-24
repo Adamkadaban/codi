@@ -1,4 +1,4 @@
-import { PDFDocument, degrees } from "pdf-lib";
+import { PDFDocument, degrees, rgb, type PDFPage } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 
 import { RedactionError } from "@/lib/errors";
@@ -139,6 +139,39 @@ describe("redactPdf", () => {
     expect((await redact(await makeScan(lines), [])).unclearPages).toEqual([]);
   });
 
+  it("drops text that nobody can see, so that a team can't share it without knowing", async () => {
+    const draw = async (add: (page: PDFPage) => void) => {
+      const document = await PDFDocument.load(await makePdf("Report", ["Visible finding"]));
+      add(document.getPage(0));
+      return redact(Buffer.from(await document.save()), []);
+    };
+    const at = { x: 50, y: 400, size: 12 };
+    const cover = { x: 45, y: 395, width: 200, height: 20, color: rgb(0, 0, 0) };
+    const hidden: ((page: PDFPage) => void)[] = [
+      (page) => {
+        page.drawText("Password Zebra", at);
+        page.drawRectangle(cover);
+      },
+      (page) => page.drawText("Password Zebra", { ...at, color: rgb(1, 1, 1) }),
+      (page) => page.drawText("Password Zebra", { ...at, y: -50 }),
+      (page) => {
+        page.drawText("Password Zebra", { ...at, y: 20 });
+        page.setCropBox(0, 300, 612, 492);
+      },
+    ];
+    for (const add of hidden) {
+      const { data, layout } = await draw(add);
+      expect(textOf(layout)).toContain("Visible finding");
+      expect(textOf(layout)).not.toMatch(/password|zebra/i);
+      expect((await inspect(data)).text).not.toMatch(/password|zebra/i);
+    }
+    const light = await draw((page) => {
+      page.drawRectangle(cover);
+      page.drawText("White on black", { ...at, color: rgb(1, 1, 1) });
+    });
+    expect(textOf(light.layout)).toContain("White on black");
+  });
+
   it("finds text inside form fields and comments", async () => {
     const document = await PDFDocument.load(await makePdf("Report", ["Findings"]));
     const field = document.getForm().createTextField("author");
@@ -221,7 +254,8 @@ describe("editPages", () => {
   it("leaves no text behind that the paint around an area hides", async () => {
     const line = "PIN 4071118 for the vault";
     const redacted = await redact(await makeScan([line], { layer: [line] }), []);
-    const digits = unpack(redacted.layout[0].texts[0]).boxes.slice(4, 11) as Box[];
+    const { text, boxes } = redacted.layout[0].texts.map(unpack).find((read) => read.text)!;
+    const digits = boxes.slice(text.indexOf("4071118"), text.indexOf("4071118") + 7) as Box[];
     const area = { page: 1, ...digits[0], right: digits[6].left };
     const { layout } = await editPages(redacted, { areas: [area], terms: [] });
     expect(textOf(layout)).toMatch(/PIN \[redacted\] for the vault/);

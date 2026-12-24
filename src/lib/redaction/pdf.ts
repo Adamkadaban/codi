@@ -12,8 +12,16 @@ import {
   type RecognizedText,
   type RedactedPage,
 } from "./page-file.ts";
-import { countCharacters, flattenPages, hasImages, openPdf, readPageText } from "./pdf-engine.ts";
+import {
+  countCharacters,
+  flattenPages,
+  hasImages,
+  hideText,
+  openPdf,
+  readPageText,
+} from "./pdf-engine.ts";
 import { readPicture } from "./picture-text.ts";
+import { visibleText } from "./visible-text.ts";
 
 export interface RedactedFile extends PageFile {
   redactionCount: number;
@@ -104,7 +112,10 @@ async function redactPage(
     Math.sqrt(MAX_PAGE_PIXELS / (width * height)),
   );
   const bitmap = await page.render({ scale, render: "bitmap" });
-  const layer = readPageText(page);
+  const everything = readPageText(page);
+  hideText(page);
+  const withoutText = await page.render({ scale, render: "bitmap" });
+  const layer = visibleText(everything, bitmap, withoutText, scale);
   const picture = await readPicture(bitmap, scale, layer, hasImages(page), reader);
 
   const texts: RecognizedText[] = [
