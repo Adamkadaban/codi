@@ -1,4 +1,4 @@
-import type { DraftProgress } from "@/lib/types";
+import type { DocumentMetadata, DraftProgress } from "@/lib/types";
 
 const DROPPED = "The connection dropped. Check your network and try again.";
 const SIGN_IN_ATTEMPTS = 4;
@@ -31,14 +31,16 @@ export async function uploadDraft(
   await signIn(accessKey);
 }
 
+/** `hash` names the version to replace, so that a teammate's newer one isn't lost. */
 export async function replaceFile(
-  documentId: string,
+  { id, sha256 }: DocumentMetadata,
   file: File,
   onProgress: (progress: DraftProgress) => void,
 ): Promise<void> {
   const form = new FormData();
   form.set("file", file);
-  await upload(`/api/submission/files/${documentId}`, form, onProgress);
+  form.set("hash", sha256);
+  await upload(`/api/submission/files/${id}`, form, onProgress);
 }
 
 /** Sends files and follows the progress lines of the answer until the last one, which is the result. */

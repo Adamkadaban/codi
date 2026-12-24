@@ -1,4 +1,5 @@
 import { isUserFacing } from "../errors.ts";
+import { logFailure } from "../log.ts";
 import { DEVELOPMENT_MODELS, fetchModels } from "../ocr/models.ts";
 import { TextReader } from "../ocr/reader.ts";
 import { serveOnce } from "../run-in-worker.ts";
@@ -17,7 +18,7 @@ serveOnce(async (request: WorkerRequest, report): Promise<WorkerResponse> => {
     return { result: await redactPdf(Buffer.from(request.input), request.terms, reader, report) };
   } catch (error) {
     if (isUserFacing(error)) return { problem: error.message };
-    console.error("Redaction failed:", error instanceof Error ? error.stack : "unknown");
+    logFailure("Redaction failed", error);
     return { problem: "This PDF could not be processed." };
   }
 });

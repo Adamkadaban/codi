@@ -193,7 +193,7 @@ function FileRow({ document, canReplace, isNext }: FileRowProps) {
     setError(null);
     setProgress("started");
     try {
-      await replaceFile(document.id, file, setProgress);
+      await replaceFile(document, file, setProgress);
       router.refresh();
     } catch (failure) {
       setError(messageOf(failure));

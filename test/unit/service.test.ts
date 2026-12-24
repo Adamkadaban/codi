@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -52,6 +52,7 @@ function createService(overrides: Partial<ServiceDependencies> = {}): Submission
     checker: async () => looksRight,
     storage: new LocalStorage(directory),
     ledger: new LocalLedger(directory),
+    draftLog: (teamId) => new LocalLedger(directory, `draft-${teamId}`),
     master: Buffer.alloc(32, 1),
     ...overrides,
   });
@@ -120,6 +121,29 @@ describe("identity", () => {
     }
     await expect(service.createDraft(input("alpha"))).rejects.toThrow(/Too many failed/);
     await expect(service.createDraft(input("beta"))).resolves.toBeDefined();
+  });
+
+  it("forgets sign-ins whose visitors left, so that they can't keep others out", async () => {
+    let release: () => void = () => undefined;
+    const signals: (AbortSignal | undefined)[] = [];
+    service = createService({
+      portal: async (login, signal) => {
+        signals.push(signal);
+        if (login.username === "beta") await new Promise<void>((done) => (release = done));
+        return portal(login);
+      },
+    });
+    const visitor = new AbortController();
+    const slow = service.recoverAccess({ username: "beta", password: "correct" }, visitor.signal);
+    const waiting = Array.from({ length: 29 }, () =>
+      service.recoverAccess({ username: "junk", password: "x" }, visitor.signal),
+    );
+    await expect(service.createDraft(input("alpha"))).rejects.toThrow(/Several teams/);
+    visitor.abort();
+    release();
+    await Promise.allSettled([slow, ...waiting]);
+    await expect(service.createDraft(input("alpha"))).resolves.toBeDefined();
+    expect(signals.filter(Boolean)).toHaveLength(1);
   });
 
   it("counts teammates with separate accounts as one team, so release cannot be forced early", async () => {
@@ -367,12 +391,14 @@ describe("reviewing a draft", () => {
     const { accessKey } = await service.createDraft({ ...input("alpha"), terms: ["Jordan"] });
     const before = await waitForChecks(accessKey);
     const report = before.find(({ type }) => type === "report")!;
-    await service.replaceDocument(accessKey, report.id, Buffer.from("another"));
+    await service.replaceDocument(accessKey, report.id, report.sha256, Buffer.from("another"));
     const after = await waitForChecks(accessKey);
     expect(after.filter(({ id }) => !before.some((old) => old.id === id))).toHaveLength(1);
     expect(after.map(({ type }) => type)).toEqual(before.map(({ type }) => type));
     const feedback = before.find(({ type }) => type === "scoring-feedback")!;
-    await expect(service.replaceDocument(accessKey, feedback.id, pdf)).rejects.toThrow(/portal/);
+    await expect(
+      service.replaceDocument(accessKey, feedback.id, feedback.sha256, pdf),
+    ).rejects.toThrow(/portal/);
   });
 
   it("blacks out names that were added later in a replaced file, too", async () => {
@@ -383,7 +409,8 @@ describe("reviewing a draft", () => {
     const notInThisVersion = blackOut(["Okonkwo"]);
     await service.editDocument(accessKey, first.id, first.sha256, notInThisVersion);
     await service.editDocument(accessKey, first.id, first.sha256, blackOut(["Jordan Rivera"]));
-    await service.replaceDocument(accessKey, first.id, Buffer.from("another"));
+    const [edited] = await waitForChecks(accessKey);
+    await service.replaceDocument(accessKey, first.id, edited.sha256, Buffer.from("another"));
     expect(redact.mock.lastCall![1]).toEqual(["Lee", "Okonkwo", "Jordan Rivera"]);
   });
 
@@ -409,6 +436,73 @@ describe("reviewing a draft", () => {
     }
     finish();
     await running;
+  });
+
+  it("does not replace a version that a teammate has edited in the meantime", async () => {
+    const { accessKey } = await service.createDraft(input("alpha"));
+    const [first] = await waitForChecks(accessKey);
+    await service.editDocument(accessKey, first.id, first.sha256, blackOut(["Jordan Rivera"]));
+    await expect(
+      service.replaceDocument(accessKey, first.id, first.sha256, Buffer.from("another")),
+    ).rejects.toThrow(/changed this file/);
+  });
+
+  describe("when the operator puts an older version back", () => {
+    const stateFile = () => path.join(directory, "sealed", "state");
+
+    async function rollBack(): Promise<{ accessKey: string; editedHash: string }> {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      const [first] = await waitForChecks(accessKey);
+      await markAllReviewed(accessKey);
+      const older = await readFile(await findState());
+      const edits = blackOut(["Jordan Rivera"]);
+      const { document } = await service.editDocument(accessKey, first.id, first.sha256, edits);
+      await writeFile(await findState(), older);
+      return { accessKey, editedHash: document.sha256 };
+    }
+    async function findState(): Promise<string> {
+      const files = await readdir(directory, { recursive: true });
+      const file = files.find((name) => path.basename(name) === "state");
+      return file ? path.join(directory, file) : stateFile();
+    }
+
+    it.each([
+      ["while running", () => service],
+      ["and restarts it", () => createService()],
+    ])("%s, nothing counts as reviewed anymore", async (_when, start) => {
+      const { accessKey, editedHash } = await rollBack();
+      service = start();
+      const team = await service.viewTeam(accessKey);
+      expect(team.draft![0].sha256).not.toBe(editedHash);
+      expect(team).toMatchObject({ wasRestored: true });
+      expect(team.draft!.some(({ isReviewed }) => isReviewed)).toBe(false);
+      const hashes = team.draft!.map(({ sha256 }) => sha256);
+      await expect(
+        service.confirmDraft(accessKey, { hashes, expectsRelease: true }),
+      ).rejects.toThrow("Check every file");
+    });
+
+    it("and hides the latest record, that does not help either", async () => {
+      const { accessKey } = await rollBack();
+      const [log] = (await readdir(directory)).filter((name) => name.startsWith("draft-"));
+      const file = path.join(directory, log);
+      const records = (await readFile(file, "utf8")).trim().split("\n");
+      const last = JSON.parse(records.pop()!) as object;
+      records.push(JSON.stringify({ ...last, enabled: false, value: null }));
+      await writeFile(file, records.map((line) => `${line}\n`).join(""));
+      service = createService();
+      expect(await service.viewTeam(accessKey)).toMatchObject({ wasRestored: true });
+    });
+
+    it("leaves a draft alone that is the latest, also after a restart", async () => {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      await waitForChecks(accessKey);
+      await markAllReviewed(accessKey);
+      service = createService();
+      const { wasRestored, draft } = await service.viewTeam(accessKey);
+      expect(wasRestored).toBe(false);
+      expect(draft!.every(({ isReviewed }) => isReviewed)).toBe(true);
+    });
   });
 
   it("marks files, also from the portal, once much of their text is blacked out", async () => {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isUserFacing } from "../errors.ts";
+import { logFailure } from "../log.ts";
 
 /** Runs a route handler, turning expected failures into JSON and hiding everything else. */
 export async function respond(handler: () => Promise<Response>): Promise<Response> {
@@ -10,7 +11,8 @@ export async function respond(handler: () => Promise<Response>): Promise<Respons
     return response;
   } catch (error) {
     const { message, status } = describe(error);
-    return NextResponse.json({ error: message }, { status });
+    const headers = { "Cache-Control": "no-store" };
+    return NextResponse.json({ error: message }, { status, headers });
   }
 }
 
@@ -63,6 +65,6 @@ export function respondWithProgress<Progress>(
 
 function describe(error: unknown): { message: string; status: number } {
   if (isUserFacing(error)) return error;
-  console.error("Unexpected error:", error instanceof Error ? error.stack : "unknown");
+  logFailure("Unexpected error", error);
   return { message: "Something went wrong on our side.", status: 500 };
 }

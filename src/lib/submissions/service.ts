@@ -12,9 +12,11 @@ import {
 import { mentions } from "../checks/verdict.ts";
 import { MAX_TERMS } from "../redaction/sensitive.ts";
 import { slotOf } from "../labels.ts";
+import { logFailure } from "../log.ts";
 import type { Edits } from "../redaction/edit.ts";
 import { textOf, type PageLayout } from "../redaction/page-file.ts";
 import type { editInWorker, redactInWorker } from "../redaction/redact-in-worker.ts";
+import { DraftLog } from "../ledger/draft-log.ts";
 import { SubmissionLedger } from "../ledger/submission-ledger.ts";
 import type { LedgerStore } from "../ledger/store.ts";
 import type { StorageBackend } from "../storage/backend.ts";
@@ -40,7 +42,7 @@ const CHANGED =
 
 export const PDF_CONTENT_TYPE = "application/pdf";
 
-const MAX_WAITING_SIGN_INS = 10;
+const MAX_WAITING_SIGN_INS = 30;
 /** As many as the gateway lets upload at once. */
 const MAX_WAITING_REDACTIONS = 4;
 const MAX_WAITING_EDITS = 6;
@@ -71,6 +73,8 @@ export interface TeamDocuments {
 export interface TeamView {
   teamName: string;
   draft: DocumentMetadata[] | null;
+  /** See `TeamRecord`. */
+  wasRestored: boolean;
   submittedAt: string | null;
 }
 
@@ -93,7 +97,10 @@ export type DocumentChecker = (
   requirement: DocumentRequirement,
 ) => Promise<DocumentCheck>;
 
-export type PortalClient = (credentials: PortalCredentials) => Promise<PortalResult>;
+export type PortalClient = (
+  credentials: PortalCredentials,
+  signal?: AbortSignal,
+) => Promise<PortalResult>;
 
 export interface Redactor {
   redact: typeof redactInWorker;
@@ -107,6 +114,8 @@ export interface ServiceDependencies {
   checker: DocumentChecker;
   storage: StorageBackend;
   ledger: LedgerStore;
+  /** Opens a team's own permanent list, for the versions of its draft. */
+  draftLog: (teamId: string) => LedgerStore;
   master: Buffer;
 }
 
@@ -120,6 +129,7 @@ export class SubmissionService {
   private readonly states: StateStore;
   private readonly documents: DocumentStore;
   private readonly ledger: SubmissionLedger;
+  private readonly draftLog: DraftLog;
   /** Checks in progress by document ID; the model needs too much memory to run twice at once. */
   private readonly checks = new Map<string, Promise<void>>();
   private lastCheck: Promise<void> = Promise.resolve();
@@ -129,7 +139,8 @@ export class SubmissionService {
   private readonly redactions = new TaskQueue(MAX_WAITING_REDACTIONS);
   private readonly edits = new TaskQueue(MAX_WAITING_EDITS);
 
-  constructor({ config, portal, redactor, checker, storage, ledger, master }: ServiceDependencies) {
+  constructor(dependencies: ServiceDependencies) {
+    const { config, portal, redactor, checker, storage, ledger, draftLog, master } = dependencies;
     this.config = config;
     this.portal = portal;
     this.redactor = redactor;
@@ -138,6 +149,7 @@ export class SubmissionService {
     this.states = new StateStore(storage, master);
     this.documents = new DocumentStore(storage, master);
     this.ledger = new SubmissionLedger(ledger, master);
+    this.draftLog = new DraftLog(draftLog, master);
   }
 
   /**
@@ -150,7 +162,7 @@ export class SubmissionService {
   ): Promise<{ accessKey: string }> {
     this.requireUploads(input.uploads);
     await this.readCurrentState();
-    const portal = await this.signIn(input.credentials);
+    const portal = await this.signIn(input.credentials, signal);
     const { teamId, teamName } = this.identify(portal.teamNames);
     return this.redactions.run(
       async () => {
@@ -160,7 +172,7 @@ export class SubmissionService {
 
         const draft = await this.storeAll(teamId, input, portal, onProgress, signal);
         const accessKey = newAccessKey();
-        const replaced = await this.states.update((state) => {
+        const replaced = await this.updateDraftOf(teamId, (state) => {
           const existing = state.teams[teamId];
           if (existing?.submission) throw new ConflictError("Your team has already submitted.");
           state.teams[teamId] = {
@@ -184,10 +196,13 @@ export class SubmissionService {
   }
 
   /** Lets a team that lost its access key get a new one by proving itself to the portal again. */
-  async recoverAccess(credentials: PortalCredentials): Promise<{ accessKey: string }> {
-    const { teamId } = this.identify((await this.signIn(credentials)).teamNames);
+  async recoverAccess(
+    credentials: PortalCredentials,
+    signal?: AbortSignal,
+  ): Promise<{ accessKey: string }> {
+    const { teamId } = this.identify((await this.signIn(credentials, signal)).teamNames);
     const accessKey = newAccessKey();
-    await this.states.update((state) => {
+    await this.updateDraftOf(teamId, (state) => {
       const team = state.teams[teamId];
       if (!team) throw new NotFoundError("Your team has not uploaded anything yet.");
       team.accessKeyHash = hashAccessKey(accessKey);
@@ -201,10 +216,12 @@ export class SubmissionService {
    * last one, is refused until they have looked again.
    */
   async confirmDraft(accessKey: string, reviewed: ReviewedDraft): Promise<void> {
+    await this.refuseOldDraft(accessKey);
     const submitted = await this.states.update((state) => {
       const team = requireTeam(state, accessKey);
       if (team.submission) return [];
       if (!team.draft) throw new ConflictError("There is nothing to submit.");
+      if (!this.draftLog.isKnown(team.teamId, team)) throw new ConflictError(CHANGED);
       const hashes = team.draft.map(({ sha256 }) => sha256);
       if (hashes.join() !== reviewed.hashes.join()) {
         throw new ConflictError(
@@ -232,6 +249,7 @@ export class SubmissionService {
         isRecorded: false,
       };
       team.draft = null;
+      team.wasRestored = false;
       team.terms = [];
       return team.submission.documents;
     });
@@ -274,7 +292,8 @@ export class SubmissionService {
   }
 
   async discardDraft(accessKey: string): Promise<void> {
-    const discarded = await this.states.update((state) => {
+    const { teamId } = requireTeam(await this.states.read(), accessKey);
+    const discarded = await this.updateDraftOf(teamId, (state) => {
       const team = requireTeam(state, accessKey);
       if (team.submission) throw new ConflictError("A final submission cannot be withdrawn.");
       delete state.teams[team.teamId];
@@ -284,11 +303,12 @@ export class SubmissionService {
   }
 
   async viewTeam(accessKey: string): Promise<TeamView> {
-    const team = requireTeam(await this.states.read(), accessKey);
+    const team = await this.refuseOldDraft(accessKey);
     this.startChecks(team.draft ?? []);
     return {
       teamName: team.teamName,
       draft: team.draft,
+      wasRestored: team.wasRestored ?? false,
       submittedAt: team.submission?.submittedAt ?? null,
     };
   }
@@ -320,7 +340,7 @@ export class SubmissionService {
 
   /** Returns the pages of a draft file, for looking through it and editing it. */
   async openPages(accessKey: string, documentId: string): Promise<OpenedPages> {
-    const { document } = requireDraft(await this.states.read(), accessKey, documentId);
+    const { document } = requireDraft(await this.readCurrentState(), accessKey, documentId);
     const { data, layout } = await this.documents.loadPages(document);
     return { document, data, layout };
   }
@@ -381,10 +401,12 @@ export class SubmissionService {
   async replaceDocument(
     accessKey: string,
     documentId: string,
+    hash: string,
     pdf: Buffer,
     { onProgress = () => undefined, signal }: DraftOptions = {},
   ): Promise<void> {
     const { document } = requireDraft(await this.states.read(), accessKey, documentId);
+    if (document.sha256 !== hash) throw new ConflictError(CHANGED);
     const requirement = this.config.documents.find((item) => slotOf(item) === slotOf(document))!;
     if (requirement.source !== "upload") {
       throw new ConflictError("This file comes from the portal and can't be replaced.");
@@ -443,7 +465,7 @@ export class SubmissionService {
       const check = this.lastCheck
         .then(() => this.checkDocument(document))
         .catch((error: unknown) => {
-          console.error("Check failed:", error instanceof Error ? error.message : "unknown");
+          logFailure("Check failed", error);
         })
         .finally(() => this.checks.delete(document.id));
       this.checks.set(document.id, check);
@@ -479,7 +501,7 @@ export class SubmissionService {
     /** Names to black out in files that are added later, too. */
     newTerms: string[] = [],
   ): Promise<DocumentMetadata | null> {
-    return this.states.update((state) => {
+    return this.updateDraftOf(teamId, (state) => {
       const team = state.teams[teamId];
       const draft = team?.draft ?? [];
       const index = draft.findIndex(({ blobId }) => blobId === expected.blobId);
@@ -494,10 +516,45 @@ export class SubmissionService {
     });
   }
 
-  private signIn(credentials: PortalCredentials): Promise<PortalResult> {
-    return this.signIns.run(() =>
-      this.failedSignIns.guard(credentials.username, () => this.portal(credentials)),
+  private signIn(credentials: PortalCredentials, signal?: AbortSignal): Promise<PortalResult> {
+    return this.signIns.run(
+      () => this.failedSignIns.guard(credentials.username, () => this.portal(credentials, signal)),
+      { signal },
     );
+  }
+
+  /** Changes the state in a way that may give a team another draft or key, and records which is now the latest. */
+  private updateDraftOf<T>(teamId: string, change: (state: CompetitionState) => T): Promise<T> {
+    return this.draftLog.exclusively(async () => {
+      let changed: TeamRecord | undefined;
+      const result = await this.states.update((state) => {
+        const value = change(state);
+        changed = structuredClone(state.teams[teamId]);
+        return value;
+      });
+      await this.draftLog.record(teamId, changed);
+      return result;
+    });
+  }
+
+  /**
+   * Returns the caller's team. If its draft is not the latest, the operator may have put an older one back, or the
+   * server stopped in the middle of a change. Either way the team has to look through all of it again.
+   */
+  private refuseOldDraft(accessKey: string): Promise<TeamRecord> {
+    return this.draftLog.exclusively(async () => {
+      const team = requireTeam(await this.states.read(), accessKey);
+      const { teamId } = team;
+      if (!team.draft || (await this.draftLog.isLatest(teamId, team))) return team;
+      const reset = await this.states.update((state) => {
+        const latest = requireTeam(state, accessKey);
+        latest.draft?.forEach((document) => (document.isReviewed = false));
+        latest.wasRestored = true;
+        return structuredClone(latest);
+      });
+      await this.draftLog.record(teamId, reset);
+      return reset;
+    });
   }
 
   /** Reads the state and proves that it is not a copy or an old version. */

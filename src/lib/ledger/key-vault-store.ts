@@ -2,7 +2,6 @@ import { LedgerUnavailableError } from "../errors.ts";
 import type { ManagedIdentity } from "../storage/managed-identity.ts";
 import type { LedgerRecord, LedgerStore } from "./store.ts";
 
-const SECRET_NAME = "submission-ledger";
 const API_VERSION = "7.4";
 const SCOPE = "https://vault.azure.net/.default";
 const TIMEOUT_MS = 15_000;
@@ -24,13 +23,20 @@ export class KeyVaultLedger implements LedgerStore {
   private readonly host: string;
   private readonly identity: ManagedIdentity;
   private readonly allowErasable: boolean;
+  private readonly secret: string;
   private readonly known = new Map<string, LedgerRecord>();
 
   /** `allowErasable` accepts a vault without purge protection, for demos that must be fully deletable. */
-  constructor(vaultName: string, identity: ManagedIdentity, allowErasable: boolean) {
+  constructor(
+    vaultName: string,
+    identity: ManagedIdentity,
+    allowErasable: boolean,
+    secret = "submission-ledger",
+  ) {
     this.host = `https://${vaultName}.vault.azure.net`;
     this.identity = identity;
     this.allowErasable = allowErasable;
+    this.secret = secret;
   }
 
   async read(): Promise<LedgerRecord[]> {
@@ -43,7 +49,7 @@ export class KeyVaultLedger implements LedgerStore {
   }
 
   async append(value: string): Promise<LedgerRecord> {
-    const version = await this.request<SecretVersion>("PUT", `/secrets/${SECRET_NAME}`, { value });
+    const version = await this.request<SecretVersion>("PUT", `/secrets/${this.secret}`, { value });
     this.requirePermanent(version);
     const record = { id: version.id, enabled: true, value };
     this.known.set(version.id, record);
@@ -52,7 +58,7 @@ export class KeyVaultLedger implements LedgerStore {
 
   private async listVersions(): Promise<SecretVersion[]> {
     const versions: SecretVersion[] = [];
-    let path: string | null = `/secrets/${SECRET_NAME}/versions`;
+    let path: string | null = `/secrets/${this.secret}/versions`;
     for (let page = 0; path; page++) {
       if (page === MAX_PAGES) throw new Error("The submission ledger has too many records");
       const body: { value: SecretVersion[]; nextLink: string | null } = await this.request(

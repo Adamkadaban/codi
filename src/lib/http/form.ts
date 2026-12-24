@@ -37,11 +37,13 @@ export function readCredentials(username: unknown, password: unknown): PortalCre
   return { username: username.trim(), password };
 }
 
-/** Reads the one file that replaces another in a draft. */
-export async function readReplacement(form: FormData): Promise<Buffer> {
+/** Reads the one file that replaces another in a draft. `hash` names the version the team was looking at. */
+export async function readReplacement(form: FormData): Promise<{ pdf: Buffer; hash: string }> {
   const file = form.get("file");
+  const hash = form.get("hash");
+  if (typeof hash !== "string") throw new InvalidUploadError("Expected `hash`.");
   if (!(file instanceof File) || file.size === 0) throw new InvalidUploadError("Choose a PDF.");
-  return readUpload(file);
+  return { pdf: await readUpload(file), hash };
 }
 
 const MAX_AREAS = 1000;

@@ -19,7 +19,7 @@ export function POST(request: NextRequest): Promise<Response> {
       return setAccessKey(NextResponse.json({}), accessKey);
     }
     const credentials = readCredentials(body.username, body.password);
-    const { accessKey } = await service.recoverAccess(credentials);
+    const { accessKey } = await service.recoverAccess(credentials, request.signal);
     return setAccessKey(NextResponse.json({ accessKey }), accessKey);
   });
 }

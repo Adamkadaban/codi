@@ -21,9 +21,11 @@ async function main(profile: string | undefined): Promise<void> {
   const { teamNames, feedback } = await fetchPortal(
     config.portal,
     { username, password },
-    async (page) => {
-      await page.screenshot({ path: SCREENSHOT });
-      console.error(`Stopped at ${page.url().split("?")[0]}, see ${SCREENSHOT}`);
+    {
+      onFailure: async (page) => {
+        await page.screenshot({ path: SCREENSHOT });
+        console.error(`Stopped at ${page.url().split("?")[0]}, see ${SCREENSHOT}`);
+      },
     },
   );
   const roster = new Set(config.teams.map(normalizeTeamName));

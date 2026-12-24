@@ -111,8 +111,9 @@ export function documentBlock(pages: string[]): string {
   return wrap(body);
 }
 
+/** Without any opening brackets, nothing in a file can look like the end of it. */
 function wrap(text: string): string {
-  return `<document>\n${text.replace(/<\/?document>/gi, "")}\n</document>`;
+  return `<document>\n${text.replaceAll("<", " ")}\n</document>`;
 }
 
 /** An answer that was cut off loses the names, not the verdict. */

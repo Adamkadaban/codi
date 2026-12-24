@@ -104,6 +104,8 @@ export interface TeamRecord {
   teamName: string;
   accessKeyHash: string;
   draft: DocumentMetadata[] | null;
+  /** Whether an older version of the draft turned up in the storage, so that nothing counts as reviewed. */
+  wasRestored?: boolean;
   /** The names to black out in the draft, for files that are replaced later. Empty once submitted. */
   terms: string[];
   submission: TeamSubmission | null;

@@ -60,11 +60,12 @@ function createRuntime(): Runtime {
   }
   const service = new SubmissionService({
     config: competition,
-    portal: (credentials) => fetchPortal(portal, credentials),
+    portal: (credentials, signal) => fetchPortal(portal, credentials, { signal }),
     redactor: { redact: redactInWorker, edit: editInWorker },
     checker: (pdf, requirement) => checkInWorker(pdf, requirement, competition.clientNames ?? []),
     storage: createStorage(setting),
     ledger: createLedger(setting, profile),
+    draftLog: (teamId) => createLedger(setting, profile, `draft-${teamId}`),
     master: isProduction
       ? receiveMasterSecret()
       : developmentSecret(setting("CD_DATA_DIR", DEV_DATA_DIR)),
@@ -79,13 +80,18 @@ function createStorage(setting: Setting): StorageBackend {
   return new LocalStorage(setting("CD_DATA_DIR", DEV_DATA_DIR));
 }
 
-function createLedger(setting: Setting, profile: string): LedgerStore {
+function createLedger(setting: Setting, profile: string, name?: string): LedgerStore {
   const vaultName = process.env.CD_VAULT_NAME;
   const clientId = process.env.CD_IDENTITY_CLIENT_ID;
   if (vaultName && clientId) {
-    return new KeyVaultLedger(vaultName, new ManagedIdentity(clientId), profile === DEMO_PROFILE);
+    return new KeyVaultLedger(
+      vaultName,
+      new ManagedIdentity(clientId),
+      profile === DEMO_PROFILE,
+      name,
+    );
   }
-  return new LocalLedger(setting("CD_DATA_DIR", DEV_DATA_DIR));
+  return new LocalLedger(setting("CD_DATA_DIR", DEV_DATA_DIR), name);
 }
 
 /** Reads the secret once from the pipe the supervisor opened, so no child process can inherit it. */

@@ -16,18 +16,26 @@ const POLL_MS = 200;
 const MAX_FEEDBACK_BYTES = 40 * 1024 * 1024;
 const PDF_MAGIC = "%PDF";
 
+export interface PortalOptions {
+  /** Sees the page that something went wrong on, for finding out why. */
+  onFailure?: (page: Page) => Promise<void>;
+  signal?: AbortSignal;
+}
+
 /** Signs in to the CPTC portal, reads which teams the account belongs to, and downloads their feedback. */
 export async function fetchPortal(
   config: PortalConfig,
   credentials: PortalCredentials,
-  /** Sees the page that something went wrong on, for finding out why. */
-  onFailure: (page: Page) => Promise<void> = async () => undefined,
+  { onFailure = async () => undefined, signal }: PortalOptions = {},
 ): Promise<PortalResult> {
+  signal?.throwIfAborted();
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     env: { PATH: process.env.PATH ?? "" }, // not ours, which holds the credentials for the storage
     timeout: TIMEOUT_MS,
   });
+  const leave = () => void browser.close();
+  signal?.addEventListener("abort", leave, { once: true });
   try {
     const context = await browser.newContext();
     context.setDefaultTimeout(TIMEOUT_MS);
@@ -38,13 +46,15 @@ export async function fetchPortal(
       const teamNames = await readTeamNames(page, config);
       return { teamNames, feedback: await downloadFeedback(page, context, config) };
     } catch (error) {
-      await onFailure(page);
+      if (!signal?.aborted) await onFailure(page);
       throw error;
     }
   } catch (error) {
+    signal?.throwIfAborted();
     if (isUserFacing(error)) throw error;
     throw new PortalScrapeError("The CPTC portal did not respond as expected. Try again shortly.");
   } finally {
+    signal?.removeEventListener("abort", leave);
     await browser.close();
   }
 }

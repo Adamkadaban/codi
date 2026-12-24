@@ -13,10 +13,10 @@ export function POST(
 ): Promise<Response> {
   return respond(async () => {
     const { id } = await params;
-    const pdf = await readReplacement(await request.formData());
+    const { pdf, hash } = await readReplacement(await request.formData());
     const accessKey = readAccessKey(request) ?? "";
     return respondWithProgress<DraftProgress>(async (onProgress, signal) => {
-      await getRuntime().service.replaceDocument(accessKey, id, pdf, { onProgress, signal });
+      await getRuntime().service.replaceDocument(accessKey, id, hash, pdf, { onProgress, signal });
       return { done: true };
     });
   });

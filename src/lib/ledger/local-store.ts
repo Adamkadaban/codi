@@ -8,8 +8,8 @@ import type { LedgerRecord, LedgerStore } from "./store.ts";
 export class LocalLedger implements LedgerStore {
   private readonly file: string;
 
-  constructor(directory: string) {
-    this.file = path.join(directory, "ledger.jsonl");
+  constructor(directory: string, name = "ledger") {
+    this.file = path.join(directory, `${name}.jsonl`);
   }
 
   async read(): Promise<LedgerRecord[]> {

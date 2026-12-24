@@ -36,6 +36,7 @@ function start(storage: string, ledger: LedgerStore = new LocalLedger(root)): Su
     checker: async () => ({ verdict: "ok", reason: "", names: [] }),
     storage: new LocalStorage(path.join(root, storage)),
     ledger,
+    draftLog: (teamId) => new LocalLedger(root, `draft-${teamId}`),
     master: Buffer.alloc(32, 1),
   });
 }

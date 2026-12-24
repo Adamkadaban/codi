@@ -22,6 +22,13 @@ export default async function ReviewPage() {
         This draft is visible only to your team. Review every document before submitting; progress
         is saved automatically.
       </p>
+      {session.team.wasRestored && (
+        <p role="alert" className="error">
+          The server found an older version of this draft than the last one your team saved.
+          Redactions made since then may be missing, so nothing counts as reviewed anymore. Go
+          through every page again.
+        </p>
+      )}
       <TeamKey />
       <ReviewDraft
         documents={session.team.draft}
