@@ -21,7 +21,7 @@ import {
   readPageText,
 } from "./pdf-engine.ts";
 import { readPicture } from "./picture-text.ts";
-import { visibleText } from "./visible-text.ts";
+import { findHidden, withoutHidden } from "./visible-text.ts";
 
 export interface RedactedFile extends PageFile {
   redactionCount: number;
@@ -115,15 +115,17 @@ async function redactPage(
   const everything = readPageText(page);
   hideText(page);
   const withoutText = await page.render({ scale, render: "bitmap" });
-  const layer = visibleText(everything, bitmap, withoutText, scale);
+  const hidden = findHidden(everything, bitmap, withoutText, scale);
+  const layer = withoutHidden(everything, hidden);
   const picture = await readPicture(bitmap, scale, layer, hasImages(page), reader);
 
-  const texts: RecognizedText[] = [
-    { ...layer, kind: "layer" },
+  const pictures: RecognizedText[] = [
     { ...picture.added, kind: "picture" },
     { ...picture.known, kind: "reread" },
   ];
-  const result = blackOut(texts, terms);
+  // Searches all of the layer, because a letter that is too faint or crowded to be kept may still be legible.
+  const result = blackOut([{ ...everything, kind: "layer" }, ...pictures], terms);
+  const [searched, ...others] = result.texts;
   const canvas = { data: bitmap.data, width: bitmap.width, height: bitmap.height, channels: 4 };
   for (const box of result.boxes) paintBlack(canvas, box, scale);
   return {
@@ -131,10 +133,10 @@ async function redactPage(
       width,
       height,
       jpeg: await encodePage(canvas, Math.round((width * OUTPUT_DPI) / POINTS_PER_INCH)),
-      texts: result.texts,
+      texts: [withoutHidden(searched, hidden), ...others],
     },
     redactionCount: result.count,
-    originalLength: readableLength([{ texts }]),
+    originalLength: readableLength([{ texts: [{ ...layer, kind: "layer" }, ...pictures] }]),
     isUnclear: picture.isUnclear,
   };
 }

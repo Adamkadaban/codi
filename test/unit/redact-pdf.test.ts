@@ -166,11 +166,37 @@ describe("redactPdf", () => {
       expect(textOf(layout)).not.toMatch(/password|zebra/i);
       expect((await inspect(data)).text).not.toMatch(/password|zebra/i);
     }
+    const replaced = await draw((page) => {
+      page.drawText("Password Zebra", at);
+      page.drawRectangle({ ...cover, color: rgb(1, 1, 1) });
+      page.drawText("Client account", at);
+    });
+    expect(textOf(replaced.layout)).not.toMatch(/password|zebra/i);
+    expect(textOf(replaced.layout)).toContain("Client account");
+    const labeled = await draw((page) => {
+      page.drawText("Our tester Jordana Riverstone wrote this", at);
+      page.drawRectangle({ ...cover, width: 260 });
+      page.drawText("REDACTED", { ...at, x: 110, size: 10, color: rgb(1, 1, 1) });
+    });
+    expect(textOf(labeled.layout)).not.toMatch(/our|tester|jordana|riverstone|wrote/i);
+    const bold = await draw((page) => {
+      page.drawText("Drawn twice", at);
+      page.drawText("Drawn twice", { ...at, x: at.x + 0.3 });
+    });
+    expect(textOf(bold.layout)).toContain("Drawn twice");
     const light = await draw((page) => {
       page.drawRectangle(cover);
       page.drawText("White on black", { ...at, color: rgb(1, 1, 1) });
     });
     expect(textOf(light.layout)).toContain("White on black");
+  });
+
+  it("blacks out names that are legible but too faint to keep as text", async () => {
+    const document = await PDFDocument.load(await makePdf("Report", ["Findings"]));
+    const shade = rgb(0.94, 0.94, 0.94);
+    document.getPage(0).drawText("jordan@school.edu", { x: 50, y: 400, size: 12, color: shade });
+    const { redactionCount } = await redact(Buffer.from(await document.save()), []);
+    expect(redactionCount).toBe(1);
   });
 
   it("finds text inside form fields and comments", async () => {

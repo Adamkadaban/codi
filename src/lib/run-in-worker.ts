@@ -1,18 +1,28 @@
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import path from "node:path";
 
 /** Set from outside, because on Linux a process can only lower the priority of threads it already has. */
 const LOW_PRIORITY = ["/usr/bin/nice", "-n", "19"];
 
+const MAX_WORKER_USERS = 50_000;
+let startedCount = 0;
+
 /**
- * Makes a worker another user than the app, which is only possible in the container. Whoever takes over a worker with
- * a hostile file still can't read the app's memory or environment, and so not the storage key.
+ * Makes each worker a user of its own, which is only possible in the container. Whoever takes over a worker with a
+ * hostile file still can't read the memory of the app, which holds the storage key, or of other teams' workers.
  */
-function asWorkerUser(): string[] {
-  const uid = process.env.WORKER_UID;
-  if (!uid) return [];
+function newWorkerUser(): string[] | null {
+  const firstUid = Number(process.env.FIRST_WORKER_UID);
+  if (!firstUid) return null;
+  const uid = firstUid + (startedCount++ % MAX_WORKER_USERS);
   const drop = ["--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs"];
   return ["/usr/bin/setpriv", `--reuid=${uid}`, `--regid=${uid}`, ...drop];
+}
+
+/** Ends whatever a worker may have left running. As its user, this can't reach any other process. */
+async function endAllOf([command, ...user]: string[]): Promise<void> {
+  const ending = spawn(command, [...user, "/bin/sh", "-c", "kill -9 -1"], { stdio: "ignore" });
+  await new Promise((done) => ending.once("close", done).once("error", done));
 }
 
 export interface WorkerScript {
@@ -46,8 +56,9 @@ export async function runInWorker<Request extends object, Response>(
   const file =
     process.env[script.environmentVariable] ??
     path.join(/* turbopackIgnore: true */ process.cwd(), script.developmentPath);
+  const user = newWorkerUser();
   const [execPath, ...execArgv] = [
-    ...asWorkerUser(),
+    ...(user ?? []),
     ...(script.lowPriority ? LOW_PRIORITY : []),
     process.execPath,
   ];
@@ -74,6 +85,7 @@ export async function runInWorker<Request extends object, Response>(
   } finally {
     clearTimeout(timer);
     worker.kill("SIGKILL");
+    if (user) await endAllOf(user);
   }
 }
 

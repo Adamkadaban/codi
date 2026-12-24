@@ -96,5 +96,5 @@ jobs:
             echo "The server is asleep or gone, so there is nothing running to check." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          node tools/verify.ts "https://$host" --check-only
+          node tools/verify.ts "https://$host" --policy "deployments/$NAME.policy" --check-only
           echo "The running server uses this policy." >> "$GITHUB_STEP_SUMMARY"

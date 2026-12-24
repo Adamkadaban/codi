@@ -1,6 +1,6 @@
 /*
  * Prints a SEV-SNP attestation report as hexadecimal. The argument is the 64 bytes that the report should cover,
- * also as hexadecimal. The device is only open to root, so nothing else in the container can get a report.
+ * also as hexadecimal. The device is only open to root, so a worker or the browser can't get a report.
  */
 #include <fcntl.h>
 #include <stdint.h>

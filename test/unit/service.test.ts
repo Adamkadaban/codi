@@ -448,8 +448,6 @@ describe("reviewing a draft", () => {
   });
 
   describe("when the operator puts an older version back", () => {
-    const stateFile = () => path.join(directory, "sealed", "state");
-
     async function rollBack(): Promise<{ accessKey: string; editedHash: string }> {
       const { accessKey } = await service.createDraft(input("alpha"));
       const [first] = await waitForChecks(accessKey);
@@ -462,8 +460,10 @@ describe("reviewing a draft", () => {
     }
     async function findState(): Promise<string> {
       const files = await readdir(directory, { recursive: true });
-      const file = files.find((name) => path.basename(name) === "state");
-      return file ? path.join(directory, file) : stateFile();
+      return path.join(
+        directory,
+        files.find((name) => path.basename(name) === "state")!,
+      );
     }
 
     it.each([
@@ -492,6 +492,40 @@ describe("reviewing a draft", () => {
       await writeFile(file, records.map((line) => `${line}\n`).join(""));
       service = createService();
       expect(await service.viewTeam(accessKey)).toMatchObject({ wasRestored: true });
+    });
+
+    it("and the team makes a new key or edits it, that does not count as a review", async () => {
+      await rollBack();
+      const { accessKey } = await service.recoverAccess(input("alpha").credentials);
+      const team = await service.viewTeam(accessKey);
+      expect(team).toMatchObject({ wasRestored: true });
+      expect(team.draft!.some(({ isReviewed }) => isReviewed)).toBe(false);
+    });
+
+    it("from before a teammate took back a review, that does not bring it back", async () => {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      const [first] = await waitForChecks(accessKey);
+      await markAllReviewed(accessKey);
+      const older = await readFile(await findState());
+      await service.markReviewed(accessKey, first.id, first.sha256, false);
+      await writeFile(await findState(), older);
+      const team = await service.viewTeam(accessKey);
+      expect(team).toMatchObject({ wasRestored: true });
+      expect(team.draft!.some(({ isReviewed }) => isReviewed)).toBe(false);
+    });
+
+    it("and sends the team to a second copy of the server, that one can't submit it", async () => {
+      const { accessKey } = await service.createDraft(input("alpha"));
+      const [first] = await waitForChecks(accessKey);
+      await markAllReviewed(accessKey);
+      const copy = createService();
+      const seen = (await copy.viewTeam(accessKey)).draft!.map(({ sha256 }) => sha256);
+      const older = await readFile(await findState());
+      await service.editDocument(accessKey, first.id, first.sha256, blackOut(["Jordan Rivera"]));
+      await writeFile(await findState(), older);
+      await expect(
+        copy.confirmDraft(accessKey, { hashes: seen, expectsRelease: true }),
+      ).rejects.toThrow("Check every file");
     });
 
     it("leaves a draft alone that is the latest, also after a restart", async () => {

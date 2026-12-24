@@ -30,7 +30,7 @@ export interface PrivateRsaJwk {
   d: string;
 }
 
-/** Talks to the SEV-SNP hardware, which only root can do. Everything that handles uploads runs as other users. */
+/** Talks to the SEV-SNP hardware, which only root can do. What opens uploads and web pages runs as other users. */
 export class Tee {
   readonly policySha256: string;
   private readonly collateral: Collateral;

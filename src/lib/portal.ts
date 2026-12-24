@@ -37,6 +37,7 @@ export async function fetchPortal(
   const leave = () => void browser.close();
   signal?.addEventListener("abort", leave, { once: true });
   try {
+    signal?.throwIfAborted(); // the visitor may have left while the browser started
     const context = await browser.newContext();
     context.setDefaultTimeout(TIMEOUT_MS);
     const page = await context.newPage();

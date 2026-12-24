@@ -32,11 +32,11 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
       ca-certificates chromium-headless-shell fonts-liberation; \
     rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* /etc/machine-id /var/lib/dbus/machine-id; \
-    for user in app:1000 worker:1001 browser:1002; do \
+    for user in app:1000 browser:1001; do \
       useradd --uid "${user#*:}" --no-create-home --shell /usr/sbin/nologin "${user%:*}"; \
     done; \
     rm -f /etc/passwd- /etc/shadow- /etc/group- /etc/gshadow- /etc/subuid- /etc/subgid-; \
-    sed -Ei 's/^(app|worker|browser):!:[0-9]*:/\1:!:0:/' /etc/shadow
+    sed -Ei 's/^(app|browser):!:[0-9]*:/\1:!:0:/' /etc/shadow
 
 FROM runtime AS report
 RUN apt-get update -o Acquire::Retries=5 \

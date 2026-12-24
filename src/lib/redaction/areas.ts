@@ -76,9 +76,10 @@ export function withoutRanges({ text, boxes }: PageText, ranges: TextRange[]): P
   let position = 0;
   for (const { start, end } of ranges) {
     keptText += text.slice(position, start) + REPLACEMENT;
+    const place = boxes.slice(start, end).find((box) => box !== null);
     keptBoxes.push(
       ...boxes.slice(position, start),
-      boxes.slice(start, end).find((box) => box !== null) ?? null,
+      place ? { ...place } : null, // the marker is not the letter that was there
       ...Array.from({ length: REPLACEMENT.length - 1 }, () => null),
     );
     position = end;

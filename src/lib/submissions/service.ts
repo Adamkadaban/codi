@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { normalizeTeamName, teamSlug } from "../config.ts";
 import {
@@ -216,12 +217,12 @@ export class SubmissionService {
    * last one, is refused until they have looked again.
    */
   async confirmDraft(accessKey: string, reviewed: ReviewedDraft): Promise<void> {
-    await this.refuseOldDraft(accessKey);
+    await this.refuseOldDraft(accessKey, true);
     const submitted = await this.states.update((state) => {
       const team = requireTeam(state, accessKey);
       if (team.submission) return [];
       if (!team.draft) throw new ConflictError("There is nothing to submit.");
-      if (!this.draftLog.isKnown(team.teamId, team)) throw new ConflictError(CHANGED);
+      if (!this.draftLog.isLatest(team.teamId, team)) throw new ConflictError(CHANGED);
       const hashes = team.draft.map(({ sha256 }) => sha256);
       if (hashes.join() !== reviewed.hashes.join()) {
         throw new ConflictError(
@@ -367,7 +368,9 @@ export class SubmissionService {
       const file = await this.redactor.edit(await this.documents.loadPages(document), edits);
       const { missedTerms } = file;
       if (file.addedCount === 0) {
-        await this.updateDraft(team.teamId, document, (latest) => latest, edits.terms);
+        await this.updateDraft(team.teamId, document, (latest) => latest, {
+          newTerms: edits.terms,
+        });
         return { document, missedTerms };
       }
       const edited = await this.documents.saveEdited(document, file);
@@ -375,7 +378,7 @@ export class SubmissionService {
         team.teamId,
         document,
         ({ check }) => withDoubts(withRemainingNames({ ...edited, check }, file.layout)),
-        edits.terms,
+        { newTerms: edits.terms },
       );
       await this.documents.discard([saved ? document : edited]);
       if (!saved) throw new ConflictError(CHANGED);
@@ -390,7 +393,8 @@ export class SubmissionService {
     hash: string,
     isReviewed: boolean,
   ): Promise<void> {
-    await this.states.update((state) => {
+    const { team } = requireDraft(await this.states.read(), accessKey, documentId);
+    await this.updateDraftOf(team.teamId, (state) => {
       const { document } = requireDraft(state, accessKey, documentId);
       if (document.sha256 !== hash) throw new ConflictError(CHANGED);
       document.isReviewed = isReviewed;
@@ -420,7 +424,9 @@ export class SubmissionService {
           signal,
         });
         const replacement = await this.documents.save(team.teamId, requirement, redacted);
-        const saved = await this.updateDraft(team.teamId, document, () => replacement);
+        const saved = await this.updateDraft(team.teamId, document, () => replacement, {
+          usedTerms: team.terms,
+        });
         await this.documents.discard([saved ? document : replacement]);
         if (!saved) throw new ConflictError(CHANGED);
         this.startChecks([replacement]);
@@ -493,13 +499,22 @@ export class SubmissionService {
     );
   }
 
-  /** Changes one version of a draft file. Returns null if it is no longer the current one. */
+  /**
+   * Changes one version of a draft file. Returns null if it is no longer the current one, or if the team has listed
+   * more names than the change took into account.
+   */
   private updateDraft(
     teamId: string,
     expected: DocumentMetadata,
     change: (latest: DocumentMetadata) => DocumentMetadata,
-    /** Names to black out in files that are added later, too. */
-    newTerms: string[] = [],
+    {
+      newTerms = [],
+      usedTerms,
+    }: {
+      /** Names to black out in files that are added later, too. */
+      newTerms?: string[];
+      usedTerms?: string[];
+    } = {},
   ): Promise<DocumentMetadata | null> {
     return this.updateDraftOf(teamId, (state) => {
       const team = state.teams[teamId];
@@ -510,6 +525,7 @@ export class SubmissionService {
         const next = change(expected).blobId;
         return draft.find(({ blobId }) => blobId === next) ?? null;
       }
+      if (usedTerms && team.terms.some((term) => !usedTerms.includes(term))) return null;
       draft[index] = change(draft[index]);
       team.terms = [...new Set([...team.terms, ...newTerms])];
       return draft[index];
@@ -523,17 +539,14 @@ export class SubmissionService {
     );
   }
 
-  /** Changes the state in a way that may give a team another draft or key, and records which is now the latest. */
+  /**
+   * Changes a team's draft or key, and records which version is now the latest. If the draft was not the latest to
+   * begin with, the change applies to one that nobody has reviewed.
+   */
   private updateDraftOf<T>(teamId: string, change: (state: CompetitionState) => T): Promise<T> {
     return this.draftLog.exclusively(async () => {
-      let changed: TeamRecord | undefined;
-      const result = await this.states.update((state) => {
-        const value = change(state);
-        changed = structuredClone(state.teams[teamId]);
-        return value;
-      });
-      await this.draftLog.record(teamId, changed);
-      return result;
+      await this.draftLog.refresh(teamId);
+      return this.updateAndRecord(teamId, change);
     });
   }
 
@@ -541,20 +554,41 @@ export class SubmissionService {
    * Returns the caller's team. If its draft is not the latest, the operator may have put an older one back, or the
    * server stopped in the middle of a change. Either way the team has to look through all of it again.
    */
-  private refuseOldDraft(accessKey: string): Promise<TeamRecord> {
+  private refuseOldDraft(accessKey: string, isFinal = false): Promise<TeamRecord> {
     return this.draftLog.exclusively(async () => {
       const team = requireTeam(await this.states.read(), accessKey);
       const { teamId } = team;
-      if (!team.draft || (await this.draftLog.isLatest(teamId, team))) return team;
-      const reset = await this.states.update((state) => {
-        const latest = requireTeam(state, accessKey);
-        latest.draft?.forEach((document) => (document.isReviewed = false));
-        latest.wasRestored = true;
-        return structuredClone(latest);
-      });
-      await this.draftLog.record(teamId, reset);
-      return reset;
+      if (!team.draft) return team;
+      await (isFinal ? this.draftLog.refresh(teamId) : this.draftLog.prepare(teamId));
+      if (this.draftLog.isLatest(teamId, team)) return team;
+      return this.updateAndRecord(teamId, (state) =>
+        structuredClone(requireTeam(state, accessKey)),
+      );
     });
+  }
+
+  private async updateAndRecord<T>(
+    teamId: string,
+    change: (state: CompetitionState) => T,
+  ): Promise<T> {
+    let changed: TeamRecord | undefined;
+    const result = await this.states.update((state) => {
+      const team = state.teams[teamId];
+      // After a lost response the update runs again and finds its own result.
+      const isOwnResult = changed !== undefined && isDeepStrictEqual(team, changed);
+      if (team?.draft && !isOwnResult && !this.draftLog.isLatest(teamId, team)) {
+        team.draft.forEach((document) => (document.isReviewed = false));
+        team.wasRestored = true;
+      }
+      const value = change(state);
+      changed = structuredClone(state.teams[teamId]);
+      return value;
+    });
+    // The change is saved either way. Without a record, the team has to look through its draft again.
+    await this.draftLog.record(teamId, changed).catch((error: unknown) => {
+      logFailure("Could not record the latest draft", error);
+    });
+    return result;
   }
 
   /** Reads the state and proves that it is not a copy or an old version. */

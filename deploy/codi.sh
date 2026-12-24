@@ -93,7 +93,8 @@ push_private_images() { # prints the app image and, for the demo, the portal ima
   # The same image can have digests from other registries, too.
   for image in app portal; do
     [[ "$image" == app || "$PROFILE" == demo ]] || continue
-    docker inspect --format '{{join .RepoDigests "\n"}}' "$registry/$image:latest" | grep -m1 "^$registry/$image@"
+    docker inspect --format '{{join .RepoDigests "\n"}}' "$registry/$image:latest" |
+      grep -m1 "^$registry/$image@sha256:" || die "$registry has no digest for $image"
   done
 }
 

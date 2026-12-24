@@ -5,7 +5,8 @@ import type { LedgerRecord, LedgerStore } from "./store.ts";
 const API_VERSION = "7.4";
 const SCOPE = "https://vault.azure.net/.default";
 const TIMEOUT_MS = 15_000;
-const MAX_PAGES = 20;
+const PAGE_SIZE = 25; // the most that Key Vault allows
+const MAX_PAGES = 200;
 /** With a shorter period the operator could delete the ledger, wait, and start a new one within a season. */
 const MINIMUM_RETENTION_DAYS = 90;
 
@@ -41,9 +42,11 @@ export class KeyVaultLedger implements LedgerStore {
 
   async read(): Promise<LedgerRecord[]> {
     const records: LedgerRecord[] = [];
-    for (const version of await this.listVersions()) {
-      this.requirePermanent(version);
-      records.push(await this.resolve(version));
+    const versions = await this.listVersions();
+    versions.forEach((version) => this.requirePermanent(version));
+    for (let start = 0; start < versions.length; start += PAGE_SIZE) {
+      const page = versions.slice(start, start + PAGE_SIZE);
+      records.push(...(await Promise.all(page.map((version) => this.resolve(version)))));
     }
     return records;
   }

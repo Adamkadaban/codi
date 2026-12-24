@@ -148,7 +148,7 @@ export function readPageText(page: PDFiumPage): PageText {
     const count = pdfium._FPDFText_CountChars(textPage);
     for (let index = 0; index < count; index++) {
       const character = toCharacter(pdfium._FPDFText_GetUnicode(textPage, index));
-      const box = readBox(index);
+      const box = readBox(index, character.trim() === "");
       text += character;
       for (let unit = 0; unit < character.length; unit++) boxes.push(box);
     }
@@ -158,7 +158,7 @@ export function readPageText(page: PDFiumPage): PageText {
     pdfium._FPDFText_ClosePage(textPage);
   }
 
-  function readBox(index: number): Box | null {
+  function readBox(index: number, isBlank: boolean): Box | null {
     const [left, right, bottom, top] = [0, 1, 2, 3].map((slot) => scratch + slot * DOUBLE);
     if (!pdfium._FPDFText_GetCharBox(textPage, index, left, right, bottom, top)) return null;
     const value = (pointer: number) => pdfium.HEAPF64[pointer / DOUBLE];
@@ -170,7 +170,8 @@ export function readPageText(page: PDFiumPage): PageText {
       right: Math.max(a.x, b.x),
       bottom: Math.max(a.y, b.y),
     };
-    return box.right > box.left || box.bottom > box.top ? box : null;
+    const isEmpty = box.right <= box.left && box.bottom <= box.top;
+    return isEmpty && isBlank ? null : box;
   }
 
   function toTopLeft(pageX: number, pageY: number): { x: number; y: number } {
