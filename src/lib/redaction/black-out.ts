@@ -33,11 +33,14 @@ export function blackOut(texts: RecognizedText[], terms: string[], areas: Box[] 
   // too, could go on along the whole line.
   const mostlyHidden = texts.map((content) => rangesUnder(content, painted, MOSTLY_HIDDEN));
 
-  const inLayer = matches.filter((_, index) => texts[index].kind === "layer").flat();
-  const onlyInPicture = matches
-    .filter((_, index) => texts[index].kind !== "layer")
-    .flat()
-    .filter((match) => !match.every((box) => isUnder(box, inLayer.flat().map(padded))));
+  // The same thing is often found in more than one of the texts.
+  const seen: Box[] = [];
+  let count = areas.length;
+  for (const match of matches.flat()) {
+    const isNew = !match.every((box) => isUnder(box, seen));
+    if (isNew) count += 1;
+    seen.push(...match.map(padded));
+  }
   return {
     boxes: painted,
     texts: texts.map((content, index) => ({
@@ -47,7 +50,7 @@ export function blackOut(texts: RecognizedText[], terms: string[], areas: Box[] 
       ),
       kind: content.kind,
     })),
-    count: areas.length + inLayer.length + onlyInPicture.length,
+    count,
   };
 }
 

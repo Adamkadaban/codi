@@ -124,10 +124,12 @@ async function redactPage(
     { ...picture.known, kind: "reread" },
   ];
   // Searches all of the layer, because a letter that is too faint or crowded to be kept may still be legible, and
-  // then what is kept, because hidden letters may have stood in the middle of a name.
+  // then what is kept, because hidden letters may have stood in the middle of a name. A draft remembers the rest of
+  // the layer for the same search when the team adds names later.
   const first = blackOut([{ ...everything, kind: "layer" }, ...pictures], terms);
   const [searched, ...others] = first.texts;
-  const second = blackOut([withoutHidden(searched, hidden), ...others], terms);
+  const rest: RecognizedText[] = hidden.size > 0 ? [{ ...searched, kind: "reread" }] : [];
+  const second = blackOut([withoutHidden(searched, hidden), ...others, ...rest], terms);
   const canvas = { data: bitmap.data, width: bitmap.width, height: bitmap.height, channels: 4 };
   for (const box of [...first.boxes, ...second.boxes]) paintBlack(canvas, box, scale);
   return {

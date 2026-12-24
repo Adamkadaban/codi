@@ -7,8 +7,8 @@ const SECRET_FD = 3;
 const STARTUP_TIMEOUT_MS = 90_000;
 
 const APP_UID = 1000;
-/** Each worker gets the next one. */
-const FIRST_WORKER_UID = 10_000;
+/** Each worker and browser gets the next one. */
+const FIRST_SEPARATE_UID = 10_000;
 /** What the app needs to start and stop processes of the other users. They lose it before they run anything. */
 const CAPABILITIES = "+setuid,+setgid,+kill";
 const AS_APP = [
@@ -50,7 +50,7 @@ export async function startApp(options: AppOptions): Promise<ChildProcess> {
       CHECK_WORKER: path.join(path.dirname(options.script), "check-worker.js"),
       CD_SECRET_FD: String(SECRET_FD),
       ...(options.separateUsers && {
-        FIRST_WORKER_UID: String(FIRST_WORKER_UID),
+        FIRST_SEPARATE_UID: String(FIRST_SEPARATE_UID),
         CHROMIUM_PATH: "/usr/local/bin/portal-browser",
       }),
     },

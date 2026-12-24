@@ -179,6 +179,12 @@ describe("redactPdf", () => {
       page.drawText("REDACTED", { ...at, x: 110, size: 10, color: rgb(1, 1, 1) });
     });
     expect(textOf(labeled.layout)).not.toMatch(/our|tester|jordana|riverstone|wrote/i);
+    const fragments = await draw((page) => {
+      page.drawText("Jordana Riverstone", { ...at, size: 20 });
+      page.drawRectangle({ ...cover, height: 26 });
+      page.drawText("REDACTED", { ...at, x: 60, y: 404, size: 8, color: rgb(1, 1, 1) });
+    });
+    expect(textOf(fragments.layout)).toMatch(/^[^]*Visible finding\s*(REDACTED)?\s*$/);
     const bold = await draw((page) => {
       page.drawText("Drawn twice", at);
       page.drawText("Drawn twice", { ...at, x: at.x + 0.3 });
@@ -189,6 +195,18 @@ describe("redactPdf", () => {
       page.drawText("White on black", { ...at, color: rgb(1, 1, 1) });
     });
     expect(textOf(light.layout)).toContain("White on black");
+  });
+
+  it("still finds a faint name that the team adds later", async () => {
+    const document = await PDFDocument.load(await makePdf("Report", ["Findings"]));
+    const shade = rgb(0.97, 0.97, 0.97);
+    const page = document.getPage(0);
+    page.drawText("Prepared for the client in May by", { x: 50, y: 400, size: 12 });
+    page.drawText("Jordan Rivera", { x: 240, y: 400, size: 7, color: shade });
+    const { data, layout } = await redact(Buffer.from(await document.save()), []);
+    expect(textOf(layout)).not.toContain("Jordan");
+    const edited = await editPages({ data, layout }, { terms: ["Jordan Rivera"], areas: [] });
+    expect(edited).toMatchObject({ addedCount: 1, missedTerms: [] });
   });
 
   it("finds names that hidden letters interrupt", async () => {

@@ -16,6 +16,7 @@ const MIN_SHARE = 0.05;
 const THIN = 4;
 /** With less of a letter for itself, it can't be told whether it is visible or one on top of it. */
 const MIN_OWN_SHARE = 0.5;
+const MOSTLY = 0.5;
 /** Letters this much taller than most, as in a watermark, don't make the text around them ambiguous. */
 const HUGE = 3;
 
@@ -30,22 +31,35 @@ export function findHidden(
   withoutText: Picture,
   scale: number,
 ): Set<Box> {
-  const letters = boxes.filter((box, index): box is Box => !!box && text[index].trim() !== "");
   const isShared = coverage(distinctLetters(text, boxes), withText, scale);
   const own = sumUp(withText, (at) => !isShared(at));
   const changed = sumUp(
     withText,
     (at) => !isShared(at) && differs(withText.data, withoutText.data, at),
   );
+  const isHidden = (box: Box) => {
+    const pixels = pixelsOf(box, withText, scale);
+    const size = (pixels.right - pixels.left) * (pixels.bottom - pixels.top);
+    const ownSize = totalIn(own, pixels, withText);
+    if (size === 0 || ownSize < size * MIN_OWN_SHARE) return true;
+    return totalIn(changed, pixels, withText) < Math.max(1, ownSize * MIN_SHARE);
+  };
   return new Set(
-    letters.filter((box) => {
-      const pixels = pixelsOf(box, withText, scale);
-      const size = (pixels.right - pixels.left) * (pixels.bottom - pixels.top);
-      const ownSize = totalIn(own, pixels, withText);
-      if (size === 0 || ownSize < size * MIN_OWN_SHARE) return true;
-      return totalIn(changed, pixels, withText) < Math.max(1, ownSize * MIN_SHARE);
+    wordsOf(text, boxes).flatMap((word) => {
+      const hidden = word.filter(isHidden);
+      // The rest of a word that something covers is no use to readers, but may still give it away.
+      return hidden.length >= word.length * MOSTLY ? word : hidden;
     }),
   );
+}
+
+function wordsOf(text: string, boxes: (Box | null)[]): Box[][] {
+  const words: Box[][] = [[]];
+  boxes.forEach((box, index) => {
+    if (box && text[index].trim() !== "") words.at(-1)!.push(box);
+    else words.push([]);
+  });
+  return words;
 }
 
 /** Drops hidden letters, and keeps the space between the others. */

@@ -1,6 +1,7 @@
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright-core";
 
 import { PortalAuthError, PortalScrapeError, isUserFacing } from "./errors.ts";
+import { endProcessesOf, newUser } from "./separate-user.ts";
 import type {
   CompetitionStage,
   PortalConfig,
@@ -29,9 +30,11 @@ export async function fetchPortal(
   { onFailure = async () => undefined, signal }: PortalOptions = {},
 ): Promise<PortalResult> {
   signal?.throwIfAborted();
+  const uid = newUser();
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
-    env: { PATH: process.env.PATH ?? "" }, // not ours, which holds the credentials for the storage
+    // Not ours, which holds the credentials for the storage.
+    env: { PATH: process.env.PATH ?? "", ...(uid && { BROWSER_UID: String(uid) }) },
     timeout: TIMEOUT_MS,
   });
   const leave = () => void browser.close();
@@ -57,6 +60,7 @@ export async function fetchPortal(
   } finally {
     signal?.removeEventListener("abort", leave);
     await browser.close();
+    if (uid) await endProcessesOf(uid);
   }
 }
 
