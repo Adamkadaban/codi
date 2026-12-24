@@ -1,0 +1,14 @@
+minimumReleaseAge: 10080
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - unrs-resolver
+# Only the CPU build for the server's platform is used.
+ignoredOptionalDependencies:
+  - "@node-llama-cpp/linux-arm64"
+  - "@node-llama-cpp/linux-armv7l"
+  - "@node-llama-cpp/linux-riscv64"
+  - "@node-llama-cpp/linux-x64-cuda"
+  - "@node-llama-cpp/linux-x64-cuda-ext"
+  - "@node-llama-cpp/linux-x64-vulkan"
+  - "@node-llama-cpp/win-*"

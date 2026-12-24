@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Starting Codi</title>
+  <style>
+    @font-face {
+      font-family: Archivo;
+      src: url("archivo.woff2") format("woff2");
+      font-weight: 100 900;
+      font-stretch: 62% 125%;
+    }
+    body {
+      margin: 0;
+      padding: 1.25rem;
+      background: #f5f6f8;
+      color: #131416;
+      font:
+        1.0625rem/1.55 Archivo,
+        Arial,
+        sans-serif;
+    }
+    main {
+      width: min(100%, 38rem);
+      margin: 16vh auto 0;
+    }
+    h1 {
+      margin: 0 0 1.25rem;
+      font-size: clamp(1.7rem, 1.35rem + 1.3vw, 2.25rem);
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    ol {
+      display: grid;
+      gap: 0.75rem;
+      margin: 0 0 1.5rem;
+      padding: 0;
+      list-style: none;
+    }
+    li {
+      position: relative;
+      padding: 0.2rem 0 0.55rem;
+      border-bottom: 1px solid #d5d8dd;
+    }
+    li::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 -1px;
+      height: 2px;
+      background: #131416;
+      transform: scaleX(calc(1 - var(--covered, 1)));
+      transform-origin: left;
+      transition: transform 0.9s linear;
+    }
+    .muted {
+      color: #53575e;
+    }
+    button {
+      padding: 0.55rem 1.05rem;
+      border: 0;
+      border-radius: 3px;
+      background: #131416;
+      color: #f5f6f8;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      li::after {
+        transition: none;
+      }
+    }
+  </style>
+  <main>
+    <h1 id="title">Starting the container</h1>
+    <ol aria-hidden="true">
+      <li>Provisioning an AMD SEV-SNP container instance</li>
+      <li>Loading the application inside encrypted memory</li>
+      <li>Verifying hardware attestation and releasing the storage key</li>
+    </ol>
+    <p id="status" role="status">
+      The container stops automatically when idle. Cold starts take about a minute.
+    </p>
+    <p class="muted" id="clock" aria-hidden="true"></p>
+    <button id="retry" type="button" hidden>Retry</button>
+  </main>
+  <script>
+    const app = "https://__HOST__";
+    const wakeUrl = "__WAKE_URL__";
+    /** Typical seconds until each step is over, which decides how fast its bar gives way. */
+    const STEP_ENDS = [9, 54, 62];
+    /** By then the server's new address is known, and it is not ready any sooner. */
+    const FIRST_LOOK_SECONDS = 40;
+    const ASK_AGAIN_SECONDS = 90;
+    const GIVE_UP_SECONDS = 420;
+
+    const element = (id) => document.getElementById(id);
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const started = Date.now();
+    const elapsed = () => (Date.now() - started) / 1000;
+
+    const readState = () =>
+      fetch("state.json", { cache: "no-store", signal: AbortSignal.timeout(4000) })
+        .then((response) => response.json())
+        .catch(() => ({ state: null, at: null }));
+    const startServer = () => fetch(wakeUrl, { method: "POST", mode: "no-cors" }).catch(() => null);
+    /** Starts the server if it is off. Returns whether it was running already. */
+    const wakeUp = async () => {
+      const before = await readState();
+      await startServer();
+      while (elapsed() < FIRST_LOOK_SECONDS) {
+        const { state, at } = await readState();
+        if (at !== before.at) return state === "Running";
+        await pause(1000);
+      }
+      return false;
+    };
+    const isUp = () =>
+      fetch(app + "/healthz", { cache: "no-store", signal: AbortSignal.timeout(4000) })
+        .then((response) => response.ok)
+        .catch(() => false);
+
+    setInterval(() => {
+      document.querySelectorAll("li").forEach((line, index, { length }) => {
+        const begin = STEP_ENDS[index - 1] ?? 0;
+        const share = (elapsed() - begin) / (STEP_ENDS[index] - begin);
+        const most = index === length - 1 ? 0.9 : 1;
+        line.style.setProperty("--covered", String(1 - Math.min(Math.max(share, 0), most)));
+      });
+      const seconds = Math.round(elapsed());
+      element("clock").textContent = `${seconds}s elapsed`;
+    }, 500);
+
+    (async () => {
+      const wasRunning = await wakeUp();
+      // Each start gives the server a new address, and computers remember an old one for five minutes. So the
+      // site's name must not be looked up too early.
+      if (!wasRunning) await pause((FIRST_LOOK_SECONDS - elapsed()) * 1000);
+
+      let lastAsked = elapsed();
+      while (elapsed() < GIVE_UP_SECONDS) {
+        if (await isUp()) {
+          location.replace(app);
+          return;
+        }
+        if (elapsed() - lastAsked > ASK_AGAIN_SECONDS) {
+          lastAsked = elapsed();
+          element("status").textContent =
+            "Startup is taking longer than usual. This page will redirect automatically once the container responds.";
+          await startServer();
+        }
+        await pause(3000);
+      }
+      element("title").textContent = "Container startup timed out";
+      element("status").textContent = "The container did not respond in time.";
+      element("retry").hidden = false;
+      element("retry").onclick = () => location.reload();
+    })();
+  </script>
+</html>

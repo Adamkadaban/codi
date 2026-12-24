@@ -1,0 +1,24 @@
+{
+  "name": "CPTC",
+  "season": "",
+  "teams": [],
+  "clientNames": [],
+  "documents": [
+    { "stage": "regional", "type": "report", "source": "upload" },
+    { "stage": "regional", "type": "scoring-feedback", "source": "upload" },
+    { "stage": "globals", "type": "report", "source": "upload" },
+    { "stage": "globals", "type": "presentation", "source": "upload" },
+    { "stage": "globals", "type": "scoring-feedback", "source": "upload" }
+  ],
+  "portal": {
+    "url": "https://scoring.cp.tc",
+    "loginPath": "/login",
+    "teamPath": "/my-organization",
+    "selectors": {
+      "usernameInput": "input[name='username']",
+      "passwordInput": "input[name='password']",
+      "loginButton": "button[type='submit']",
+      "teamName": ".min-w-0 > .text-base.mt-1"
+    }
+  }
+}

@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+.next/
+next-env.d.ts
+*.tsbuildinfo
+out/
+dist/
+
+# Local dev data
+data/
+
+# Environment
+.env
+.env.local
+.env.production
+.env.*.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test
+coverage/
+playwright-report/
+test-results/
+.playwright/
+
+# Azure
+deploy/*.generated.*
+
+# Image builds
+/*.tar
+/*.tar.json
+/*.tar.log
+
+# Throwaway demo deployments; commit the files of a real season
+/deployments/demo.*
+
+# Written by tools/check-portal.ts when something goes wrong
+/portal-check.png

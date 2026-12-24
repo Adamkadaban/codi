@@ -1,0 +1,54 @@
+{
+  "name": "codi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets CPTC teams share reports, slides and scoring feedback without trusting the host",
+  "author": "Adam Hassan",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "portal": "node test/mock-portal/server.ts",
+    "check-portal": "node tools/check-portal.ts",
+    "verify-server": "node tools/verify.ts"
+  },
+  "dependencies": {
+    "@azure/storage-blob": "latest",
+    "@hyzyla/pdfium": "latest",
+    "@peculiar/x509": "^1.14.3",
+    "acme-client": "latest",
+    "next": "latest",
+    "node-llama-cpp": "^3.22.4",
+    "onnxruntime-node": "1.27.0",
+    "pdf-lib": "latest",
+    "playwright-core": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "sharp": "latest"
+  },
+  "devDependencies": {
+    "@playwright/test": "latest",
+    "@types/node": "^24",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "esbuild": "latest",
+    "eslint": "^9",
+    "eslint-config-next": "latest",
+    "prettier": "latest",
+    "typescript": "^5.9",
+    "vitest": "latest"
+  },
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module"
+}

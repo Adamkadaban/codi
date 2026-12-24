@@ -1,0 +1,13 @@
+# Allowlist: nothing reaches an image unless it is named here.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!tsconfig.json
+!config
+!server
+!src
+!tools
+!test/mock-portal
+!test/support

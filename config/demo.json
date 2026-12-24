@@ -1,0 +1,25 @@
+{
+  "name": "CPTC",
+  "season": "Demo",
+  "teams": ["Team Alpha", "Team Beta", "Team Gamma"],
+  "documents": [
+    { "stage": "regional", "type": "report", "source": "upload" },
+    { "stage": "regional", "type": "scoring-feedback", "source": "portal" },
+    { "stage": "globals", "type": "report", "source": "upload" },
+    { "stage": "globals", "type": "presentation", "source": "upload" },
+    { "stage": "globals", "type": "scoring-feedback", "source": "portal" }
+  ],
+  "portal": {
+    "url": "http://localhost:4000",
+    "loginPath": "/login",
+    "teamPath": "/feedback",
+    "feedbackPath": "/feedback",
+    "selectors": {
+      "usernameInput": "input[name='username']",
+      "passwordInput": "input[name='password']",
+      "loginButton": "button[type='submit']",
+      "teamName": ".team-name",
+      "feedbackLink": "a.download-feedback"
+    }
+  }
+}

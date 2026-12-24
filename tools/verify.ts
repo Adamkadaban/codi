@@ -1,0 +1,146 @@
+import { X509Certificate, createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import https from "node:https";
+import type { TLSSocket } from "node:tls";
+import { parseArgs } from "node:util";
+
+import { verifyEvidence, type AttestationResponse } from "../src/lib/attestation/evidence.ts";
+import { AttestationError, spkiSha256 } from "../src/lib/attestation/snp.ts";
+import { startPinnedProxy } from "./pinned-proxy.ts";
+
+const USAGE = `Usage: node tools/verify.ts <https-url> (--policy <file> | --policy-sha256 <hex>) [--check-only] [--print-policy]
+
+Verifies that a server runs on genuine AMD SEV-SNP hardware under the expected security policy, and
+that TLS terminates inside the attested container. Requires Node.js 24+ (zero external dependencies).
+
+  --policy <file>         Published security policy, e.g. deployments/<name>.policy
+  --policy-sha256 <hex>   Or its expected SHA-256 digest
+  --check-only            Exit after verification instead of starting the local key-pinned proxy
+  --print-policy          Print the decoded security policy reported by the server`;
+
+interface Fetched {
+  body: AttestationResponse;
+  tlsSpkiSha256: string;
+  publiclyTrusted: boolean;
+}
+
+function fetchAttestation(origin: URL, nonce: string): Promise<Fetched> {
+  const url = new URL(`/api/attest?nonce=${nonce}`, origin);
+  return new Promise((resolve, reject) => {
+    // The attestation below is what authenticates the server, so an untrusted certificate is reported, not fatal.
+    const request = https.get(url, { rejectUnauthorized: false, agent: false }, (response) => {
+      const socket = response.socket as TLSSocket;
+      const certificate = new X509Certificate(socket.getPeerCertificate().raw);
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () => {
+        if (response.statusCode !== 200) {
+          reject(new Error(`Server answered ${response.statusCode}`));
+          return;
+        }
+        resolve({
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as AttestationResponse,
+          tlsSpkiSha256: spkiSha256(certificate),
+          publiclyTrusted: socket.authorized,
+        });
+      });
+    });
+    request.setTimeout(30_000, () => request.destroy(new Error("Timed out")));
+    request.on("error", reject);
+  });
+}
+
+function expectedPolicyHash(options: { policy?: string; "policy-sha256"?: string }): string | null {
+  if (options["policy-sha256"]) return options["policy-sha256"].toLowerCase();
+  if (!options.policy) return null;
+  const policy = Buffer.from(readFileSync(options.policy, "utf8").trim(), "base64");
+  return createHash("sha256").update(policy).digest("hex");
+}
+
+/** Removes control characters, so a hostile server cannot forge results with terminal escapes. */
+function print(text: string): void {
+  console.log(text.replace(/[^\x20-\x7e\n]/g, "?"));
+}
+
+const pass = (message: string) => print(`  ok    ${message}`);
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      policy: { type: "string" },
+      "policy-sha256": { type: "string" },
+      "check-only": { type: "boolean", default: false },
+      "print-policy": { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+  });
+  if (values.help || positionals.length !== 1) {
+    print(USAGE);
+    process.exitCode = values.help ? 0 : 2;
+    return;
+  }
+
+  const origin = new URL(positionals[0]);
+  const nonce = randomBytes(32).toString("base64url");
+  const { body, tlsSpkiSha256, publiclyTrusted } = await fetchAttestation(origin, nonce);
+  if (body.mode !== "tee" || !body.channel || !body.genesis) {
+    throw new AttestationError("Server is not running in a confidential container");
+  }
+
+  const channel = verifyEvidence(body.channel, "coordinated-disclosure/channel/v1");
+  pass(`Genuine AMD SEV-SNP hardware (${channel.product}), debugging disabled`);
+  pass(`Guest OS endorsed by Microsoft (security version ${channel.guestSvn})`);
+  if (channel.claims.nonce !== nonce) throw new AttestationError("Stale report: nonce mismatch");
+  pass("Fresh attestation report (nonce verified)");
+  if (channel.claims.tlsSpkiSha256 !== tlsSpkiSha256) {
+    throw new AttestationError(
+      "TLS connection does not terminate inside the attested container: key mismatch",
+    );
+  }
+  pass("TLS connection terminates inside the attested container");
+
+  const genesis = verifyEvidence(body.genesis, "coordinated-disclosure/genesis/v1");
+  if (genesis.policySha256 !== channel.policySha256) {
+    throw new AttestationError("Storage key was generated under a different security policy");
+  }
+  pass("Storage key generated inside the TEE under the same security policy");
+
+  const policy = Buffer.from(body.channel.securityPolicy, "base64").toString("utf8");
+  const setting = (name: string) => new RegExp(`"${name}=([^"]*)"`).exec(policy)?.[1] ?? "unknown";
+  print(
+    `  info  Season profile "${setting("CD_PROFILE")}", CPTC portal ${setting("CD_PORTAL_URL")}`,
+  );
+  if (values["print-policy"]) {
+    print(`\n${policy}\n`);
+  }
+  const expected = expectedPolicyHash(values);
+  if (!expected) {
+    print(`  ??    Running policy ${channel.policySha256}`);
+    print("\nINCOMPLETE: pass --policy or --policy-sha256 to check which code is running.");
+    process.exitCode = 3;
+    return;
+  }
+  if (expected !== channel.policySha256) {
+    throw new AttestationError(
+      `Different code is running.\n        expected ${expected}\n        running  ${channel.policySha256}`,
+    );
+  }
+  pass(`Running expected security policy (${channel.policySha256})`);
+  if (!publiclyTrusted) {
+    print("  note  Browsers will warn: the TLS certificate is not publicly trusted yet.");
+  }
+  print("\nVERIFIED");
+  if (!values["check-only"]) {
+    const { url } = await startPinnedProxy(origin, tlsSpkiSha256);
+    print(
+      `\nLocal key-pinned proxy listening at ${url}. Open this URL in your browser (Ctrl+C to exit).`,
+    );
+  }
+}
+
+main().catch((error: unknown) => {
+  print(`  FAIL  ${error instanceof Error ? error.message : String(error)}`);
+  print("\nNOT VERIFIED. Do not enter credentials or upload documents.");
+  process.exitCode = 1;
+});
