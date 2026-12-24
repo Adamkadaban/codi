@@ -87,6 +87,8 @@ export async function obtainCertificate(
     return cached.data.toString("utf8");
   }
 
+  // Otherwise it would wait silently for as long as the service asks when there have been too many requests.
+  Object.assign(acme.axios.defaults, { acmeSettings: { retryMaxAttempts: 0 } });
   const client = new acme.Client({ directoryUrl: acmeDirectory, accountKey: account.keyPem });
   const [, csr] = await acme.crypto.createCsr({ altNames: [host] }, identity.keyPem);
   const certificate = await client.auto({

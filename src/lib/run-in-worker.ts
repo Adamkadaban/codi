@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import path from "node:path";
 
+import { logFailure } from "./log.ts";
 import { endProcessesOf, newUser } from "./separate-user.ts";
 
 /** Set from outside, because on Linux a process can only lower the priority of threads it already has. */
@@ -50,7 +51,8 @@ export async function runInWorker<Request extends object, Response>(
   ];
   const worker = fork(/* turbopackIgnore: true */ file, {
     serialization: "advanced",
-    env: { ...environment, NODE_ENV: process.env.NODE_ENV },
+    // Its user has no home directory to look up.
+    env: { HOME: "/nonexistent", ...environment, NODE_ENV: process.env.NODE_ENV },
     execPath,
     execArgv,
     stdio: ["ignore", "ignore", "inherit", "ipc"],
@@ -81,8 +83,11 @@ export function serveOnce<Request, Response>(
 ): void {
   process.once("message", (request: Request) => {
     const send = (message: Message<Response>) => process.send!(message);
-    void handle(request, (...progress) => send({ progress })).then((response) =>
-      send({ response }),
-    );
+    handle(request, (...progress) => send({ progress }))
+      .then((response) => send({ response }))
+      .catch((error: unknown) => {
+        logFailure("A worker failed", error);
+        process.exit(1);
+      });
   });
 }
