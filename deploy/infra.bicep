@@ -18,13 +18,17 @@ var tags = { project: 'codi' }
 var appGroupName = 'cd-app'
 var roles = {
   blobDataContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-  keyVaultCryptoOfficer: '14b46e9e-c2b7-41b4-b07b-48a6ebf60603'
-  keyVaultSecretsOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 }
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'cd-app'
+  location: location
+  tags: tags
+}
+
+resource portalIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (createRegistry) {
+  name: 'cd-portal'
   location: location
   tags: tags
 }
@@ -61,12 +65,27 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
       name: 'site'
       properties: { publicAccess: 'Blob' }
     }
+
+    resource status 'containers' = {
+      name: 'status'
+      properties: { publicAccess: 'Blob' }
+    }
   }
 }
 
-resource appCanUseStorage 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storage.id, identity.id, 'blobs')
-  scope: storage
+resource appCanUseSealed 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, identity.id, 'sealed')
+  scope: storage::blobs::sealed
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobDataContributor)
+  }
+}
+
+resource appCanUseReleased 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, identity.id, 'released')
+  scope: storage::blobs::released
   properties: {
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
@@ -97,24 +116,36 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   }
 }
 
-resource appCanUseKeys 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, identity.id, 'keys')
-  scope: vault
+// The submission ledger consists of secrets, because their versions are permanent records. The app can add keys
+// and records, but not disable, delete or purge any.
+resource useVault 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'use-vault')
   properties: {
-    principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.keyVaultCryptoOfficer)
+    roleName: 'Use the Codi vault (${resourceGroup().name})'
+    description: 'Lets the app create and unwrap its season key and add records to the submission ledger.'
+    assignableScopes: [resourceGroup().id]
+    permissions: [
+      {
+        dataActions: [
+          'Microsoft.KeyVault/vaults/keys/read'
+          'Microsoft.KeyVault/vaults/keys/import/action'
+          'Microsoft.KeyVault/vaults/keys/release/action'
+          'Microsoft.KeyVault/vaults/secrets/readMetadata/action'
+          'Microsoft.KeyVault/vaults/secrets/getSecret/action'
+          'Microsoft.KeyVault/vaults/secrets/setSecret/action'
+        ]
+      }
+    ]
   }
 }
 
-// The submission ledger is a secret, because its versions are permanent records.
-resource appCanUseLedger 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, identity.id, 'ledger')
+resource appCanUseVault 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(vault.id, identity.id, 'vault')
   scope: vault
   properties: {
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.keyVaultSecretsOfficer)
+    roleDefinitionId: useVault.id
   }
 }
 
@@ -130,6 +161,16 @@ resource appCanPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (c
   scope: registry
   properties: {
     principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
+  }
+}
+
+resource portalCanPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (createRegistry) {
+  name: guid(resourceGroup().id, portalIdentity.id, 'pull')
+  scope: registry
+  properties: {
+    principalId: portalIdentity!.properties.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
   }
@@ -182,7 +223,7 @@ resource wake 'Microsoft.Logic/workflows@2019-05-01' = {
           type: 'Http'
           inputs: {
             method: 'PUT'
-            uri: '${storage.properties.primaryEndpoints.blob}site/state.json'
+            uri: '${storage.properties.primaryEndpoints.blob}status/state.json'
             headers: {
               'Content-Type': 'application/json'
               'x-ms-blob-type': 'BlockBlob'
@@ -232,8 +273,8 @@ resource wakeCanStart 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 resource wakeCanPublishState 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storage.id, wake.id, 'site')
-  scope: storage::blobs::site
+  name: guid(storage.id, wake.id, 'status')
+  scope: storage::blobs::status
   properties: {
     principalId: wake.identity.principalId
     principalType: 'ServicePrincipal'
@@ -271,4 +312,5 @@ resource budget 'Microsoft.Consumption/budgets@2023-11-01' = {
 output storageAccount string = storage.name
 output vaultName string = vault.name
 output identityId string = identity.id
+output portalIdentityId string = createRegistry ? portalIdentity.id : ''
 output identityClientId string = identity.properties.clientId

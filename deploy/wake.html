@@ -100,7 +100,7 @@
     const elapsed = () => (Date.now() - started) / 1000;
 
     const readState = () =>
-      fetch("state.json", { cache: "no-store", signal: AbortSignal.timeout(4000) })
+      fetch("../status/state.json", { cache: "no-store", signal: AbortSignal.timeout(4000) })
         .then((response) => response.json())
         .catch(() => ({ state: null, at: null }));
     const startServer = () => fetch(wakeUrl, { method: "POST", mode: "no-cors" }).catch(() => null);

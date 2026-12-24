@@ -3,7 +3,10 @@
 param location string = resourceGroup().location
 param image string
 param dnsLabel string
-param identityId string
+
+@description('Left out for the placeholder, which must not get the app\'s access to the storage and the vault.')
+param identityId string = ''
+
 param policy string = ''
 param settings object
 param registryServer string = ''
@@ -16,10 +19,12 @@ resource app 'Microsoft.ContainerInstance/containerGroups@2023-05-01' = {
   name: 'cd-app'
   location: location
   tags: { project: 'codi' }
-  identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: { '${identityId}': {} }
-  }
+  identity: empty(identityId)
+    ? null
+    : {
+        type: 'UserAssigned'
+        userAssignedIdentities: { '${identityId}': {} }
+      }
   properties: {
     sku: sku
     osType: 'Linux'

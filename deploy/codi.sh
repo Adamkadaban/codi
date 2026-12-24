@@ -9,7 +9,7 @@
 # Settings:
 #   LOCATION       Azure region (eastus)
 #   IDLE_MINUTES   stop the container after this long without visitors (20)
-#   IMAGE          use this published image, e.g. ghcr.io/...@sha256:..., instead of a private registry
+#   IMAGE          use this published image, as ghcr.io/...@sha256:..., instead of a private registry
 #   PROTECT_VAULT  1 makes the vault impossible to erase for 90 days; always on outside the demo config (0)
 #   ACME_STAGING   1 uses Let's Encrypt's untrusted staging service (0)
 set -euo pipefail
@@ -30,6 +30,7 @@ readonly LOCATION="${LOCATION:-eastus}"
 readonly GROUP="cd-$NAME"
 readonly DEPLOYMENT="deployments/$NAME.json"
 readonly POLICY="deployments/$NAME.policy"
+readonly PLACEHOLDER="mcr.microsoft.com/azuredocs/aci-helloworld@sha256:456a1150aa41340a14c7be1342deda2cde9e6e7df9fde6b8a69de0ae04f92fad"
 az account show >/dev/null 2>&1 || die "run 'az login' first"
 SUFFIX="$(az account show --query id --output tsv | cat - <(echo "$GROUP") | sha256sum | cut -c1-10)"
 readonly SUFFIX
@@ -75,8 +76,8 @@ wait_until_ready() {
   return 1
 }
 
-push_private_images() {
-  local registry="cd$SUFFIX.azurecr.io" config
+push_private_images() { # prints the app image and, for the demo, the portal image
+  local registry="cd$SUFFIX.azurecr.io" config image
   config="$(mktemp -d)"
   az acr login --name "cd$SUFFIX" --expose-token --query accessToken --output tsv --only-show-errors |
     DOCKER_CONFIG="$config" docker login "$registry" \
@@ -89,18 +90,23 @@ push_private_images() {
     DOCKER_CONFIG="$config" docker push --quiet "$registry/portal:latest" >/dev/null
   fi
   rm -rf "$config"
-  docker inspect --format '{{index .RepoDigests 0}}' "$registry/app:latest"
+  # The same image can have digests from other registries, too.
+  for image in app portal; do
+    [[ "$image" == app || "$PROFILE" == demo ]] || continue
+    docker inspect --format '{{join .RepoDigests "\n"}}' "$registry/$image:latest" | grep -m1 "^$registry/$image@"
+  done
 }
 
-deploy_mock_portal() {
-  deploy_template portal deploy/mock-portal.bicep image="cd$SUFFIX.azurecr.io/portal:latest" \
-    registryServer="cd$SUFFIX.azurecr.io" identityId="$IDENTITY_ID" dnsLabel="cd-portal-$SUFFIX" |
+deploy_mock_portal() { # <image> <identity>
+  deploy_template portal deploy/mock-portal.bicep image="$1" \
+    registryServer="cd$SUFFIX.azurecr.io" identityId="$2" dnsLabel="cd-portal-$SUFFIX" |
     output fqdn
 }
 
 up() {
   readonly PROFILE="${3:-demo}"
   [[ "$PROFILE" == demo && -n "${IMAGE:-}" ]] && die "the demo portal needs the private registry"
+  [[ -z "${IMAGE:-}" || "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || die "IMAGE must end in @sha256:<digest>, because a tag can change"
   local portal_url
   portal_url="$(node --input-type=module -e '
     const { loadConfig } = await import(`${process.cwd()}/src/lib/config.ts`);
@@ -130,21 +136,23 @@ up() {
   local image="${IMAGE:-}" registry=""
   if [[ "$private" == true ]]; then
     say "Pushing to the private registry"
-    image="$(push_private_images)"
+    local images
+    images="$(push_private_images)"
+    image="$(sed -n 1p <<<"$images")"
     registry="cd$SUFFIX.azurecr.io"
   fi
   if [[ "$PROFILE" == demo ]]; then
     say "Starting the mock CPTC portal"
-    portal_url="http://$(deploy_mock_portal)"
+    portal_url="http://$(deploy_mock_portal "$(sed -n 2p <<<"$images")" "$(output portalIdentityId <<<"$infra")")"
     curl --silent --output /dev/null --max-time 5 --retry 20 --retry-delay 3 --retry-all-errors \
       "$portal_url" || die "the mock portal does not answer"
   fi
 
   say "Reserving the DNS name"
   az container delete --resource-group "$GROUP" --name cd-app --yes --output none 2>/dev/null || true
-  local host common
-  common=(image=mcr.microsoft.com/azuredocs/aci-helloworld dnsLabel="cd-$NAME" identityId="$IDENTITY_ID")
-  host="$(deploy_template dns deploy/app.bicep "${common[@]}" settings='{}' sku=Standard | output fqdn)"
+  local host
+  host="$(deploy_template dns deploy/app.bicep image="$PLACEHOLDER" dnsLabel="cd-$NAME" settings='{}' sku=Standard |
+    output fqdn)"
   az container delete --resource-group "$GROUP" --name cd-app --yes --output none
 
   say "Generating the security policy"

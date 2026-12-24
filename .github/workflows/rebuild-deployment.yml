@@ -73,6 +73,19 @@ jobs:
           subject-digest: sha256:${{ steps.result.outputs.hash }}
           predicate-type: https://github.com/${{ github.repository }}/rebuild/v1
           predicate: ${{ steps.result.outputs.predicate }}
+
+  check:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc

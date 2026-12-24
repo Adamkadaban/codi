@@ -8,9 +8,10 @@ readonly OUTPUT="${1:-image.tar}"
 readonly BUILDER="codi"
 readonly BUILDKIT="moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
 
-docker buildx inspect "$BUILDER" >/dev/null 2>&1 ||
-  docker buildx create --name "$BUILDER" --driver docker-container \
-    --driver-opt "image=$BUILDKIT" >/dev/null
+if ! docker buildx inspect "$BUILDER" 2>/dev/null | grep -qF "image=\"$BUILDKIT\""; then
+  docker buildx rm "$BUILDER" >/dev/null 2>&1 || true
+  docker buildx create --name "$BUILDER" --driver docker-container --driver-opt "image=$BUILDKIT" >/dev/null
+fi
 
 SOURCE_DATE_EPOCH=0 docker buildx build \
   --builder "$BUILDER" \
